@@ -17,7 +17,7 @@
   --on-primary: var(--brand-paper);
   --focus: var(--primary);
   --attention: color-mix(in srgb, var(--brand-gold) 40%, var(--brand-ink));
-  --popup-width: 21.25rem;
+  --popup-width: 320px;
   --radius: .375rem;
   --space-xs: .25rem;
   --space-sm: .5rem;
@@ -45,8 +45,7 @@
 [hidden] { display: none !important; }
 
 body {
-  inline-size: min(var(--popup-width), 100vw);
-  max-inline-size: 100%;
+  inline-size: var(--popup-width);
   margin: 0;
   background: var(--surface);
   color: var(--text);

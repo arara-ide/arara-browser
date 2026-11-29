@@ -1,3 +1,7 @@
+# Arara Browser 0.3.3
+
+Corrige a largura do popup no Chrome quando a janela é estreita.
+
 # Arara Browser 0.3.2
 
 Melhora os avisos de conexão, acesso aos sites e atualização, com um popup que se adapta a janelas estreitas e ao tema do navegador.

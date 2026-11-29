@@ -46,6 +46,14 @@ try {
   await page.goto(`chrome-extension://${id}/popup.html`);
   await page.locator('#update:not([hidden])').waitFor().catch(async error => { console.error({ status: await page.locator('#update-status').innerText(), cache: await worker.evaluate(() => chrome.storage.local.get('releaseCheck')), errors, releaseRequests }); throw error; });
   assert.match(await page.locator('#update-status').innerText(), /99\.0\.0/);
+  await page.setViewportSize({ width: 1, height: 600 });
+  const popupLayout = await page.evaluate(() => {
+    const body = document.body.getBoundingClientRect();
+    const title = document.querySelector('h1').getBoundingClientRect();
+    return { bodyWidth: body.width, titleWidth: title.width, titleText: document.querySelector('h1').textContent };
+  });
+  assert.ok(popupLayout.bodyWidth >= 300, `popup keeps a usable width in a narrow viewport: ${popupLayout.bodyWidth}`);
+  assert.ok(popupLayout.titleWidth >= 100 && popupLayout.titleText.length > 1, `popup title stays readable in a narrow viewport: ${popupLayout.titleWidth}`);
   const initialViewport = page.viewportSize();
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 600 });
