@@ -1,3 +1,23 @@
+# Arara Browser 0.3.3
+
+Corrige a largura do popup no Chrome quando a janela é estreita.
+
+# Arara Browser 0.3.2
+
+Melhora os avisos de conexão, acesso aos sites e atualização, com um popup que se adapta a janelas estreitas e ao tema do navegador.
+
+Adiciona pareamento pelo teclado e avisos de atividade para leitores de tela. O cursor respeita a preferência por movimento reduzido.
+
+# Arara Browser 0.3.1
+
+Simplifica o popup de conexão e reúne as atualizações em um único aviso.
+
+# Arara Browser 0.2.9
+
+Adiciona a ação `export_session` para exportar cookies e `localStorage` de um site do navegador do usuário para o navegador embutido do Arara Code.
+
+Adiciona a permissão `cookies` no manifesto. Versão sincronizada no pacote, manifesto e lockfile. Nenhuma nova dependência de runtime.
+
 # Arara Browser 0.2.8
 
 Oculta os valores dos campos de senha nos resultados de ações e nas leituras estruturadas de páginas.
