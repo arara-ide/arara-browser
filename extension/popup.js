@@ -155,18 +155,19 @@ const current = chrome.runtime.getManifest().version;
 const firefox = /Firefox\//.test(navigator.userAgent);
 let updateTarget, releaseRevision = 0;
 
-function renderUpdate({ update, failed } = {}) {
+function renderUpdate({ update, failed, checked = true } = {}) {
   const target = update && ((firefox && update.xpi) || update.url);
   if (target !== updateTarget) setText('update-result');
   const button = q('update');
   const focusOnDownload = !target && document.activeElement === button;
   updateTarget = target;
-  q('update-panel').dataset.blocking = String(Boolean(update));
-  setText('update-status', update ? 'updateRequired' : failed ? 'updateFailed' : 'current', update?.version ?? current);
-  q('update-help').hidden = !update;
-  if (update) setText('update-help', !firefox ? 'updateHelpChromium' : update.xpi ? 'updateHelpFirefox' : 'updateHelpFirefoxZip');
+  const version = q('version');
+  version.title = failed && !update ? chrome.i18n.getMessage('updateFailed', current) : '';
+  const status = q('update-status');
+  status.hidden = !checked || Boolean(update || failed);
+  setText('update-status', 'updateCurrent');
   button.hidden = !target;
-  if (focusOnDownload) q('update-status').focus();
+  if (focusOnDownload) version.focus();
 }
 
 q('update').onclick = async () => {
@@ -183,16 +184,17 @@ q('update').onclick = async () => {
     if (target === updateTarget) setText('update-result', 'updateOpenFailed');
   } finally {
     button.disabled = false;
-    if (wasFocused && document.activeElement === document.body) q(target === updateTarget ? 'update' : 'update-status').focus();
+    if (wasFocused && document.activeElement === document.body) q(target === updateTarget ? 'update' : 'version').focus();
   }
 };
 
-renderUpdate();
+setText('version', 'installedVersion', current);
+renderUpdate({ checked: false });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes.releaseCheck) return;
   releaseRevision++;
   const release = changes.releaseCheck.newValue;
-  renderUpdate(release?.current === current ? release : undefined);
+  renderUpdate(release?.current === current ? release : { checked: false });
 });
 void action('releaseCheck').then(result => {
   if (!releaseRevision) renderUpdate(result ?? { failed: true });

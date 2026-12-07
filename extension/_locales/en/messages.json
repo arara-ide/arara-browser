@@ -3,7 +3,7 @@
     "message": "Arara Browser"
   },
   "extensionDescription": {
-    "message": "Connects ChatGPT in the browser to the Arara Code chat and lets the IDE AI use your own browser tabs."
+    "message": "Connects your browser to Arara Code so the IDE AI can work in your tabs."
   },
   "connected": {
     "message": "Connected"
@@ -196,5 +196,17 @@
   },
   "agentFinished": {
     "message": "Arara AI has stopped using this browser."
+  },
+  "installedVersion": {
+    "message": "Version $1"
+  },
+  "updateCurrent": {
+    "message": "Up to date"
+  },
+  "updatePending": {
+    "message": "UPDATE PENDING"
+  },
+  "chatgptDisabled": {
+    "message": "The ChatGPT integration is disabled."
   }
 }
