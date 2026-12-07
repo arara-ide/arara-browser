@@ -1,9 +1,8 @@
 # Arara Browser
 
-Extensão Manifest V3, open source (MIT), que conecta o seu navegador (Chrome, Edge, Brave e outros baseados em Chromium, além do Firefox) ao Arara Code. Ela tem dois usos:
+Extensão Manifest V3, open source (MIT), que conecta seu navegador ao Arara Code. Ao mencionar **Meu navegador** no Arara Code ou no Arara Bot, a IA pode trabalhar nas suas abas, com o cursor visível enquanto ela trabalha.
 
-- **ChatGPT no navegador:** a sessão do ChatGPT vira uma plataforma do chat da IDE. O navegador mantém o login; a IDE executa ferramentas e controla permissões.
-- **Meu navegador para a IA:** ao mencionar **Meu navegador** no chat do Arara Code ou do Arara Bot, a IA trabalha nas suas abas reais, com os seus logins, e o cursor dela aparece em todas as abas enquanto ela trabalha.
+A versão 0.3.4 desativa a integração dedicada ao ChatGPT. O código permanece comentado no repositório.
 
 ## Branches e contribuição
 
@@ -58,7 +57,7 @@ Não cite assistentes, modelos ou serviços de IA como autores ou coautores de c
 
 ### Natureza da extensão
 
-O Arara Browser é um conector independente entre a interface do ChatGPT no navegador e a IDE pareada. Ele pode interagir com elementos da página para enviar solicitações e obter respostas para a ponte local. **Não é uma API pública de automação do ChatGPT, um produto oficial da OpenAI ou uma declaração de autorização para automatizar o serviço.** Compatibilidade técnica e instalação em modo de desenvolvedor não equivalem à aprovação da OpenAI, do Google, da Microsoft ou de uma loja de extensões.
+O Arara Browser conecta as abas do navegador à IDE pareada. As orientações sobre a antiga integração do ChatGPT valem para instalações que ainda usam versões anteriores à 0.3.4. **Não é uma API pública de automação do ChatGPT, um produto oficial da OpenAI ou uma declaração de autorização para automatizar o serviço.** Compatibilidade técnica e instalação em modo de desenvolvedor não equivalem à aprovação da OpenAI, do Google, da Microsoft ou de uma loja de extensões.
 
 ChatGPT, Codex, OpenAI, Chrome, Chromium, Google, Edge e Microsoft são nomes ou marcas dos respectivos titulares. O projeto não afirma afiliação, patrocínio, certificação, parceria ou endosso dessas organizações. Sua licença MIT cobre somente os direitos que os licenciantes podem conceder sobre o código distribuído; não licencia o ChatGPT, contas, modelos, marcas, conteúdo ou software de terceiros.
 
@@ -102,13 +101,13 @@ Consulte os [Termos de Uso](https://openai.com/policies/terms-of-use/), os [term
 
 ## Instalar
 
-Na IDE, abra **Configurações › Arara Browser** (o comando **Arara: Conectar meu navegador** e o botão de conexão do ChatGPT levam para lá) e clique em **Instalar no Chrome, Edge ou Brave**. A IDE baixa a release pública, verifica SHA-256 e abre `Arara-Browser`. No navegador, abra **Extensões → Modo do desenvolvedor → Carregar sem compactação** e selecione essa pasta.
+Na IDE, abra **Configurações › Arara Browser** (ou rode **Arara: Conectar meu navegador**) e clique em **Instalar no Chrome, Edge ou Brave**. A IDE baixa a release pública, verifica SHA-256 e abre `Arara-Browser`. No navegador, abra **Extensões → Modo do desenvolvedor → Carregar sem compactação** e selecione essa pasta.
 
 Também é possível baixar o ZIP em [Releases](https://github.com/arara-ide/arara-browser/releases/latest) e extrair manualmente. Não selecione “Source code”. Chrome, Edge, Brave e outros Chromium 121 ou superior.
 
-No Firefox 128 ou superior, use **Baixar para Firefox** na mesma aba: a IDE baixa `arara-browser-<versão>.xpi` e confere o SHA-256. Todo build gera esse arquivo (Artifact da `development` e release da `main`). Enquanto a extensão está em teste, o arquivo não é assinado pela Mozilla, e o Firefox normal só aceita como extensão temporária: abra `about:debugging#/runtime/this-firefox` (a IDE copia o endereço), clique em **Carregar extensão temporária…** e escolha o `.xpi`. Ela some quando o Firefox fecha. No Firefox Developer Edition ou Nightly dá para instalar de vez arrastando o arquivo, depois de mudar `xpinstall.signatures.required` para `false` em `about:config`. Se o repositório tiver `AMO_JWT_ISSUER` e `AMO_JWT_SECRET`, o CI assina o arquivo (canal unlisted da Mozilla, sem listagem na loja), publica `updates.json`, e aí basta arrastar o arquivo para o Firefox e ele se atualiza sozinho. Se o Firefox não conceder o acesso às páginas, abra o popup e clique em **Permitir todos os sites**. Para desenvolver, `about:debugging#/runtime/this-firefox` → **Carregar extensão temporária…** continua funcionando.
+No Firefox 128 ou superior, use **Baixar para Firefox** na mesma aba: a IDE baixa `arara-browser-<versão>.xpi` e confere o SHA-256. Todo build gera esse arquivo (Artifact da `development` e release da `main`). Enquanto a extensão está em teste, o arquivo não é assinado pela Mozilla, e o Firefox normal só aceita como extensão temporária: abra `about:debugging#/runtime/this-firefox`, clique em **Carregar extensão temporária…** e escolha o `.xpi`. Ela some quando o Firefox fecha. No Firefox Developer Edition ou Nightly dá para instalar de vez arrastando o arquivo, depois de mudar `xpinstall.signatures.required` para `false` em `about:config`. Se o repositório tiver `AMO_JWT_ISSUER` e `AMO_JWT_SECRET`, o CI assina o arquivo (canal unlisted da Mozilla, sem listagem na loja), publica `updates.json`, e aí basta arrastar o arquivo para o Firefox e ele se atualiza sozinho. Se o Firefox não conceder o acesso às páginas, abra o popup e clique em **Permitir todos os sites**. Para desenvolver, `about:debugging#/runtime/this-firefox` → **Carregar extensão temporária…** continua funcionando.
 
-Na IDE, rode **Arara: Conectar meu navegador** (ou **ChatGPT → Conexão com navegador**) para ver o código. Abra o ícone da extensão, cole o código e clique em **Conectar**. Mantenha o navegador aberto. Reiniciar a IDE ou o navegador exige parear novamente. Um pareamento serve às duas funções e a todas as janelas do Arara Code no mesmo computador.
+Na IDE, rode **Arara: Conectar meu navegador** para ver o código. Abra o ícone da extensão, cole o código e clique em **Conectar**. Mantenha o navegador aberto. O pareamento é compartilhado entre janelas do Arara Code no mesmo computador.
 
 ## Meu navegador para a IA
 
@@ -120,12 +119,9 @@ As ações seguem as permissões do chat: leitura passa direto; ações que muda
 
 ## Atualizar
 
-Versão velha não trabalha: a extensão consulta a última release a cada 6 horas e, se houver uma versão maior, recusa os pedidos do ChatGPT e da IA e mostra no popup o aviso **Atualize o Arara Browser**, com os passos em palavras simples. Sem internet, vale a última resposta guardada; sem nenhuma resposta, a extensão continua funcionando.
+O popup mostra a versão instalada e o selo **Atualizado** ou **ATUALIZAÇÃO PENDENTE** quando a consulta à última release confirma o status. O selo de atualização abre o download da nova versão.
 
-No Chrome, Edge e Brave, **Atualizar** em Configurações › Arara Browser troca os arquivos na mesma pasta e pede para a extensão reiniciar sozinha; o pareamento é guardado por até 2 minutos para sobreviver ao reinício. As abas abertas recebem os scripts de novo quando a IA as usa.
-
-
-Cada abertura do popup consulta a última release estável no GitHub. Se houver uma versão maior, **Atualizar** abre o download direto do ZIP daquela release. Extraia na mesma pasta, clique em **Recarregar** na tela de extensões e atualize a aba do ChatGPT mantendo a URL da conversa.
+No Chrome, Edge e Brave, **Atualizar** em Configurações › Arara Browser substitui os arquivos na pasta salva. Quando a extensão está conectada, a IDE solicita que ela recarregue e mantém o pareamento. Também é possível extrair o ZIP na mesma pasta e clicar em **Recarregar** na página de extensões do navegador.
 
 Na IDE, **Atualizar extensão…** baixa e substitui os arquivos na pasta salva, com verificação de integridade e recuperação da versão anterior em caso de falha. Depois, recarregue a extensão e a aba. Para migrar uma instalação antiga, selecione a própria pasta já carregada no navegador ao salvar pela IDE: ela será reconhecida e atualizada no mesmo lugar. **Escolher outra pasta…** permite alterar o destino depois.
 
@@ -148,15 +144,13 @@ npm run test:firefox
 
 `test:firefox` usa o Firefox instalado e o pacote XPI de `dist/`, com perfil temporário, página local sob CSP restrita e sem contas reais. Valida recuperação dos scripts ausentes, ações sem depender de respostas de mensagens, preenchimento, clique único, leitura, tecla, cursor e retomada após reiniciar a extensão. Usa `web-ext@10.8.0` via `npm exec` como ferramenta de teste. Defina `ARARA_FIREFOX_BINARY` para outro executável e `ARARA_BROWSER_PACKAGE` para conferir outro XPI. O teste não instala a correção no perfil pessoal.
 
-Node 22/24. CI executa a matriz em Linux, Windows e macOS. Testes cobrem entrega/retomada de mensagens, seleção de modelos, cancelamento e respostas em página simulada, além de carregar a extensão real no Chromium com Manifest V3, service worker, popup e atualização. Testes não usam contas reais nem dependem da interface ao vivo do ChatGPT. Alterações do site exigem validação manual adicional. Chrome e Edge compartilham o alvo Chromium, mas não são executados separadamente na CI.
-
-O teste integrado com o executor privado fica no `arara-ai`: `ARARA_BROWSER_PATH=/caminho/arara-browser npm run test:chatgpt-browser`. A implementação do agente e seus prompts não são distribuídos aqui.
+Node 22/24. Os testes carregam a extensão real no Chromium e verificam conexão, atualização, popup e cursor com páginas simuladas, sem contas reais.
 
 ## Releases
 
 Atualize `version` em `package.json` e `extension/manifest.json` juntos, regenere o lockfile e descreva a versão em `RELEASE.md`. Push na `main` passa pela matriz completa antes de publicar o ZIP e `SHA256SUMS`. Versões publicadas são imutáveis: um novo push com a mesma versão só executa testes. A publicação começa em rascunho e só fica visível após os dois assets estarem disponíveis.
 
-O ZIP é determinístico, contém arquivos na raiz e usa o método padrão STORE (sem compressão), aceito pelo instalador da IDE sem dependências de runtime. `dist/` não é versionado.
+O ZIP usa o método STORE (sem compressão). O arquivo vazio `content.js` mantém o ZIP compatível com instaladores antigos e fica fora do manifesto. `dist/` não é versionado.
 
 ## Segurança e privacidade
 

@@ -27,8 +27,10 @@ it('includes the Arara settings path and a short version label in each locale', 
     expect(catalogs[index].uiLanguage.message).toBe(['en', 'pt-BR', 'es'][index]);
     expect(catalogs[index].extensionName.message).toBe('Arara Browser');
     expect(catalogs[index].instructions.message).toContain(`Arara Code › ${settings} › Arara Browser`);
-    expect(catalogs[index].current.message).toMatch(/^\S+ \$1$/);
+    expect(catalogs[index].installedVersion.message).toMatch(/^\S+ \$1$/);
   }
+  expect(catalogs[1].updateCurrent.message).toBe('Atualizado');
+  expect(catalogs[1].updatePending.message).toBe('ATUALIZAÇÃO PENDENTE');
   expect(catalogs[1].documentBusy.message).toBe('Documento ocupado');
   expect(catalogs[2].documentBusy.message).toBe('Documento ocupado');
 });
@@ -39,8 +41,8 @@ const code = { port: 12345, token: 'a'.repeat(43) };
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function popup(overrides: Record<string, unknown> = {}, reads: { local?: () => Promise<unknown>; session?: () => Promise<unknown> } = {}) {
-  const node = () => ({ value: '', textContent: '', hidden: false, disabled: false, type: 'password', dataset: {} as Record<string, string>, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, focus: vi.fn(), contains: () => false, onclick: null as null | (() => Promise<void>), oninput: null as null | (() => void), onsubmit: null as null | ((event: { preventDefault: () => void }) => Promise<void>) });
-  const elements: Record<string, ReturnType<typeof node>> = Object.fromEntries(['code', 'connection', 'connect', 'status', 'show', 'update-status', 'update', 'sites', 'pairing', 'connection-form', 'disconnect-note', 'sites-status', 'sites-result', 'sites-help', 'update-panel', 'update-help', 'update-result'].map(id => [id, node()]));
+  const node = () => ({ value: '', textContent: '', title: '', hidden: false, disabled: false, type: 'password', dataset: {} as Record<string, string>, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, focus: vi.fn(), contains: () => false, onclick: null as null | (() => Promise<void>), oninput: null as null | (() => void), onsubmit: null as null | ((event: { preventDefault: () => void }) => Promise<void>) });
+  const elements: Record<string, ReturnType<typeof node>> = Object.fromEntries(['code', 'connection', 'connect', 'status', 'show', 'update-status', 'update', 'sites', 'pairing', 'connection-form', 'disconnect-note', 'sites-status', 'sites-result', 'sites-help', 'version', 'update-result'].map(id => [id, node()]));
   const update = { version: '0.3.1', url: 'https://example.test/extension.zip', xpi: 'https://example.test/extension.xpi' };
   const downloads: string[] = [];
   const sendMessage = vi.fn(async (msg: { type: string }) => {
@@ -166,9 +168,22 @@ it('shows the update blocker even when connected, uses a cached update on check 
   emit('session', 'connectionStatus', { ok: true, time: Date.now() });
   emit('local', 'releaseCheck', { current: '0.2.7', update, failed: true });
   expect(elements.connection.textContent).toBe(translate('connected'));
-  expect(elements['update-status'].textContent).toBe(translate('updateRequired', update.version));
-  expect(elements['update-panel'].dataset.blocking).toBe('true');
+  expect(elements.version.textContent).toBe('Versão 0.2.7');
+  expect(elements['update-status'].hidden).toBe(true);
+  expect(elements.update.hidden).toBe(false);
   await elements.update.onclick!();
   expect(elements['update-result'].textContent).toBe(translate('updateOpenFailed'));
   expect(elements.update.disabled).toBe(false);
+});
+
+it('shows the current badge only after a successful update check', async () => {
+  const { elements, emit } = popup();
+  expect(elements['update-status'].hidden).toBe(true);
+  await flush();
+  emit('local', 'releaseCheck', { current: '0.2.7', update: null });
+  expect(elements['update-status']).toMatchObject({ textContent: 'Atualizado', hidden: false });
+  expect(elements.update.hidden).toBe(true);
+  emit('local', 'releaseCheck', { current: '0.2.7', update: null, failed: true });
+  expect(elements['update-status'].hidden).toBe(true);
+  expect(elements.version.title).toBe(translate('updateFailed', '0.2.7'));
 });

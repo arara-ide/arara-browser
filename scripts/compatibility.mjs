@@ -45,7 +45,9 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`chrome-extension://${id}/popup.html`);
   await page.locator('#update:not([hidden])').waitFor().catch(async error => { console.error({ status: await page.locator('#update-status').innerText(), cache: await worker.evaluate(() => chrome.storage.local.get('releaseCheck')), errors, releaseRequests }); throw error; });
-  assert.match(await page.locator('#update-status').innerText(), /99\.0\.0/);
+  assert.equal(await page.locator('#update').innerText(), await page.evaluate(() => chrome.i18n.getMessage('updatePending')));
+  assert.equal(await page.locator('#update-status').isVisible(), false);
+  const initialViewport = page.viewportSize();
   await page.setViewportSize({ width: 1, height: 600 });
   const popupLayout = await page.evaluate(() => {
     const body = document.body.getBoundingClientRect();
@@ -54,7 +56,13 @@ try {
   });
   assert.ok(popupLayout.bodyWidth >= 300, `popup keeps a usable width in a narrow viewport: ${popupLayout.bodyWidth}`);
   assert.ok(popupLayout.titleWidth >= 100 && popupLayout.titleText.length > 1, `popup title stays readable in a narrow viewport: ${popupLayout.titleWidth}`);
-  const initialViewport = page.viewportSize();
+  assert.equal(await page.locator('#version').innerText(), await page.evaluate(() => chrome.i18n.getMessage('installedVersion', chrome.runtime.getManifest().version)));
+  const versions = await page.locator('.version-row').evaluate(row => {
+    const version = row.querySelector('#version').getBoundingClientRect();
+    const badge = row.querySelector('#update').getBoundingClientRect();
+    return { direction: getComputedStyle(row).justifyContent, left: version.left < badge.left, aligned: version.top < badge.bottom && version.bottom > badge.top };
+  });
+  assert.deepEqual(versions, { direction: 'space-between', left: true, aligned: true });
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 600 });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -72,15 +80,15 @@ try {
   const expire = () => worker.evaluate(async () => { const { releaseCheck } = await chrome.storage.local.get('releaseCheck'); await chrome.storage.local.set({ releaseCheck: { ...releaseCheck, checked: Date.now() - 12 * 60 * 60 * 1000, failed: false } }); });
   await expire();
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('#update-status').textContent === chrome.i18n.getMessage('current', chrome.runtime.getManifest().version));
+  await page.waitForFunction(() => !document.querySelector('#update-status').hidden && document.querySelector('#update-status').textContent === chrome.i18n.getMessage('updateCurrent'));
   assert.equal(await page.locator('#update').isVisible(), false);
   releaseStatus = 403;
   await expire();
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('#update-status').textContent === chrome.i18n.getMessage('updateFailed', chrome.runtime.getManifest().version));
+  await page.waitForFunction(() => document.querySelector('#update-status').hidden && document.querySelector('#version').title === chrome.i18n.getMessage('updateFailed', chrome.runtime.getManifest().version));
   const failedRequests = releaseRequests;
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('#update-status').textContent === chrome.i18n.getMessage('updateFailed', chrome.runtime.getManifest().version));
+  await page.waitForFunction(() => document.querySelector('#update-status').hidden && document.querySelector('#version').title === chrome.i18n.getMessage('updateFailed', chrome.runtime.getManifest().version));
   await worker.evaluate(async () => { for (let i = 0; i < 10; i++) await poll(); });
   assert.equal(releaseRequests, failedRequests, 'popup reopen and background polling respect the ten-minute failure cooldown');
   assert.equal(await page.locator('#connect').isEnabled(), true);
@@ -127,7 +135,8 @@ try {
   const zipUrl = 'https://github.com/arara-ide/arara-browser/releases/download/v99.0.0/arara-browser-99.0.0.zip';
   await worker.evaluate(url => chrome.storage.local.set({ releaseCheck: { current: chrome.runtime.getManifest().version, checked: Date.now(), update: { version: '99.0.0', url } } }), zipUrl);
   await page.locator('#update').waitFor({ timeout: 8000 });
-  assert.match(await page.locator('#update-status').innerText(), /99\.0\.0/);
+  assert.equal(await page.locator('#update').innerText(), await page.evaluate(() => chrome.i18n.getMessage('updatePending')));
+  assert.equal(await page.locator('#update-status').isVisible(), false);
   await page.evaluate(() => { chrome.tabs.create = async ({ url }) => { window.downloadUrl = url; }; });
   await page.locator('#update').click();
   assert.equal(await page.evaluate(() => window.downloadUrl), zipUrl);
@@ -146,6 +155,9 @@ try {
     assert.equal(await localized.locator('html').getAttribute('lang'), catalog.uiLanguage.message);
     assert.equal(await localized.locator('#instructions').innerText(), catalog.instructions.message);
     assert.equal(await localized.locator('#sites-help').innerText(), catalog.sitesHelp.message);
+    await localized.locator('#update-status').waitFor();
+    assert.equal(await localized.locator('#version').innerText(), catalog.installedVersion.message.replace('$1', manifest.version));
+    assert.equal(await localized.locator('#update-status').innerText(), catalog.updateCurrent.message);
     await localized.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     assert.equal(await localized.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, `${locale} reflows at 200% text size`);
     await localized.close();

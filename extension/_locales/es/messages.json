@@ -3,7 +3,7 @@
     "message": "Arara Browser"
   },
   "extensionDescription": {
-    "message": "Conecta ChatGPT del navegador al chat de Arara Code y permite que la IA del IDE use las pestañas de tu navegador."
+    "message": "Conecta tu navegador con Arara Code para que la IA del IDE pueda usar tus pestañas."
   },
   "connected": {
     "message": "Conectado"
@@ -196,5 +196,17 @@
   },
   "agentFinished": {
     "message": "La IA de Arara ha dejado de usar este navegador."
+  },
+  "installedVersion": {
+    "message": "Versión $1"
+  },
+  "updateCurrent": {
+    "message": "Actualizada"
+  },
+  "updatePending": {
+    "message": "ACTUALIZACIÓN PENDIENTE"
+  },
+  "chatgptDisabled": {
+    "message": "La integración con ChatGPT está desactivada."
   }
 }

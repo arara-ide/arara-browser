@@ -1,3 +1,7 @@
+# Arara Browser 0.3.4
+
+Mostra a versão instalada e o status de atualização em uma linha. Desativa a integração dedicada ao ChatGPT.
+
 # Arara Browser 0.3.3
 
 Corrige a largura do popup no Chrome quando a janela é estreita.

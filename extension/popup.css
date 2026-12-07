@@ -89,7 +89,7 @@ h2 { font-size: var(--text-body); font-weight: 650; }
 
 #connection[data-state=connected] { color: var(--focus); }
 label { display: block; font-weight: 550; }
-#instructions, #sites-help, #disconnect-note, #update-help { color: var(--muted); }
+#instructions, #sites-help, #disconnect-note { color: var(--muted); }
 #instructions { margin-block: var(--space-xs) var(--space-sm); }
 
 .code-field { display: flex; }
@@ -130,21 +130,23 @@ button:disabled { opacity: .65; cursor: default; }
 .feedback:not(:empty) { margin-block-start: var(--space-sm); }
 #status, #update-result, #sites-result { color: var(--text); }
 #code[aria-invalid=true] { outline-color: var(--attention); }
-#sites, #update { margin-block-start: var(--space-sm); }
+#sites { margin-block-start: var(--space-sm); }
 
-#update-status { color: var(--muted); font-size: var(--text-small); }
-#update-panel[data-blocking=true] {
-  border: 1px solid var(--attention);
+#version { color: var(--muted); }
+.version-row { margin-block-end: 0; font-size: var(--text-small); }
+.update-badge {
+  display: inline-block;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--divider);
   border-radius: var(--radius);
-  padding: var(--space-md);
   background: var(--raised);
-}
-
-#update-panel[data-blocking=true] #update-status {
-  margin-block-end: var(--space-xs);
-  color: var(--attention);
-  font-size: var(--text-body);
+  color: var(--text);
   font-weight: 650;
+}
+button.update-badge {
+  min-block-size: 0;
+  border-color: var(--attention);
+  color: var(--attention);
 }
 
 @media (forced-colors: active) {
