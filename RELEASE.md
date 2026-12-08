@@ -1,3 +1,15 @@
+# Arara Browser 0.4.0
+
+Conecta sozinho ao Arara Code, sem código: a extensão procura o Arara Code neste computador e confirma que é ele antes de conectar. Se uma janela fechar, a conexão passa para outra janela aberta.
+
+Todas as janelas do Arara Code usam o mesmo navegador, e vários navegadores (Chrome, Edge, Brave e Firefox) podem ficar conectados ao mesmo tempo. Cada conversa usa a própria aba, então várias conversas trabalham em paralelo.
+
+O popup mostra o status com a logo do Arara e um texto curto. A integração dedicada ao ChatGPT foi removida. **Atenção:** conecta apenas ao Arara Code atualizado.
+
+# Arara Browser 0.3.4
+
+Mostra a versão instalada e o status de atualização em uma linha. Desativa a integração dedicada ao ChatGPT.
+
 # Arara Browser 0.3.3
 
 Corrige a largura do popup no Chrome quando a janela é estreita.

@@ -21,7 +21,7 @@ Repositório público MIT. Nunca incluir código do agente, prompts internos, cr
 
 A extensão fica em `extension/`; não adicionar dependências de runtime ou scripts remotos. Preservar autenticação em loopback, isolamento das abas e entrega sem reenvio incerto.
 
-Toda entrega que altere o comportamento ou runtime da extensão deve incrementar a versão antes de promover `development` para `main`. Mantenha `package.json`, `extension/manifest.json` e as duas versões do pacote raiz em `package-lock.json` alinhados; atualize `RELEASE.md` na mesma mudança. Confira que a tag `v<versão>` ainda não foi publicada: releases existentes são imutáveis e um commit com a mesma versão não distribui a correção. Execute npm test, npm run build, npm run test:content e npm run test:compatibility. A suíte de navegador usa páginas simuladas; não declarar compatibilidade com a interface real do ChatGPT sem teste manual.
+Toda entrega que altere o comportamento ou runtime da extensão deve incrementar a versão antes de promover `development` para `main`. Mantenha `package.json`, `extension/manifest.json` e as duas versões do pacote raiz em `package-lock.json` alinhados; atualize `RELEASE.md` na mesma mudança. Confira que a tag `v<versão>` ainda não foi publicada: releases existentes são imutáveis e um commit com a mesma versão não distribui a correção. Execute npm test, npm run build, npm run test:content e npm run test:compatibility. A suíte de navegador usa páginas simuladas.
 
 O ZIP público usa método STORE, arquivos planos de runtime e somente `_locales/{en,pt_BR,es}/messages.json` como subpastas permitidas; mudanças do formato de distribuição precisam ser coordenadas com o instalador no arara-ai.
 

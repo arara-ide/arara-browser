@@ -39,7 +39,7 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
   const scope: Record<string, unknown> = { chrome, URL, setTimeout, clearTimeout };
   scope.globalThis = scope;
   for (const file of ['agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
-  return { agent: scope.AraraAgent as { execute(c: unknown): Promise<any>; loop(api: unknown, refusal?: string): Promise<void>; HANDLERS: Record<string, unknown> }, chrome, sendMessage };
+  return { agent: scope.AraraAgent as { execute(c: unknown): Promise<any>; handle(command: unknown, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string): Promise<void>; busy: boolean; HANDLERS: Record<string, unknown> }, chrome, sendMessage };
 }
 
 describe('agent in the user browser', () => {
@@ -97,21 +97,37 @@ describe('agent in the user browser', () => {
     await f.agent.execute({ action: 'select_page', args: { pageId: 3 } });
     expect((await f.agent.execute({ action: 'read' })).error).toMatch(/does not allow extensions/);
   });
-  it('polls queued commands from the IDE and returns each result once', async () => {
+  it('reports each command result once and tracks running work', async () => {
     const f = fixture();
-    const queue = [{ id: 'c1', action: 'list_pages', args: {} }];
-    const api = vi.fn(async (path: string, _body: unknown) => path === '/agent/poll' ? { command: queue.shift() ?? null } : {});
-    await f.agent.loop(api);
-    expect(api.mock.calls.map(c => c[0])).toEqual(['/agent/poll', '/agent/result', '/agent/poll']);
-    expect(api.mock.calls[1][1]).toMatchObject({ id: 'c1', result: { text: expect.stringContaining('pageId=1') } });
+    const report = vi.fn(async (_id: string, _result: unknown) => ({}));
+    const running = f.agent.handle({ id: 'c1', action: 'list_pages', args: {} }, report);
+    expect(f.agent.busy).toBe(true);
+    await running;
+    expect(f.agent.busy).toBe(false);
+    expect(report).toHaveBeenCalledOnce();
+    expect(report.mock.calls[0]).toEqual(['c1', { text: expect.stringContaining('pageId=1') }]);
   });
   it('answers every command with the update request while the extension is outdated', async () => {
     const f = fixture();
-    const queue = [{ id: 'c1', action: 'click', args: { uid: 'u1' } }];
-    const api = vi.fn(async (path: string, _body: unknown) => path === '/agent/poll' ? { command: queue.shift() ?? null } : {});
-    await f.agent.loop(api, 'Update Arara Browser');
-    expect(api.mock.calls[1][1]).toEqual({ id: 'c1', result: { error: 'Update Arara Browser' } });
-    expect(f.sendMessage).not.toHaveBeenCalled();
+    const report = vi.fn(async (_id: string, _result: unknown) => ({}));
+    await f.agent.handle({ id: 'c1', action: 'click', args: { uid: 'u1' } }, report, 'Update Arara Browser');
+    expect(report).toHaveBeenCalledWith('c1', { error: 'Update Arara Browser' });
+    expect(f.chrome.scripting.executeScript).not.toHaveBeenCalled();
+  });
+  it('keeps one selected tab per conversation so several chats work in parallel', async () => {
+    const f = fixture();
+    await f.agent.execute({ client: 'claude:a', action: 'select_page', args: { pageId: 2, bringToFront: false } });
+    const [mine, theirs] = await Promise.all([
+      f.agent.execute({ client: 'claude:a', action: 'click', args: { uid: 'u1' } }),
+      f.agent.execute({ client: 'codex:b', action: 'click', args: { uid: 'u2' } }),
+    ]);
+    expect([mine, theirs]).toEqual([{ text: 'clicked' }, { text: 'clicked' }]);
+    const targets = f.chrome.scripting.executeScript.mock.calls.map(([request]) => [request.target?.tabId, (request as { args?: unknown[] }).args?.[1]]);
+    expect(targets).toEqual(expect.arrayContaining([[2, { uid: 'u1' }], [1, { uid: 'u2' }]]));
+    expect((await f.agent.execute({ client: 'claude:a', action: 'list_pages' })).text).toMatch(/^\* pageId=2 /m);
+    expect((await f.agent.execute({ client: 'codex:b', action: 'list_pages' })).text).toMatch(/^\* pageId=1 /m);
+    const cursorTabs = f.sendMessage.mock.calls.filter(([, m]) => (m as { type: string }).type === 'agentCursorState' && (m as { state: { here: boolean } }).state.here).map(([id]) => id);
+    expect(new Set(cursorTabs)).toEqual(new Set([1, 2]));
   });
 });
 
@@ -247,15 +263,14 @@ describe('export_session action', () => {
     expect(await f.agent.execute({ action: 'export_session', args: { url } })).toEqual({ error: 'export_session could not read cookies.' });
   });
 
-  it('executes export_session through the /agent/poll loop', async () => {
+  it('executes export_session through the command handler', async () => {
     const f = fixture();
     f.chrome.cookies.getAll.mockResolvedValueOnce([{ name: 'token', value: 'abc', domain: 'example.com', path: '/', secure: true, httpOnly: true, sameSite: 'lax', hostOnly: true, session: true }]).mockResolvedValueOnce([]);
     f.chrome.scripting.executeScript.mockResolvedValueOnce([{ result: { k: 'v' } }] as never);
-    const queue = [{ id: 's1', action: 'export_session', args: { url: 'https://example.com/dashboard' } }];
-    const api = vi.fn(async (path: string, _body: unknown) => path === '/agent/poll' ? { command: queue.shift() ?? null } : {});
-    await f.agent.loop(api);
-    expect(api.mock.calls.map(call => call[0])).toEqual(['/agent/poll', '/agent/result', '/agent/poll']);
-    const posted = api.mock.calls[1][1] as { id: string; result: { text: string } };
+    const report = vi.fn(async (_id: string, _result: unknown) => ({}));
+    await f.agent.handle({ id: 's1', action: 'export_session', args: { url: 'https://example.com/dashboard' } }, report);
+    expect(report).toHaveBeenCalledOnce();
+    const posted = { id: report.mock.calls[0][0], result: report.mock.calls[0][1] as { text: string } };
     expect(posted.id).toBe('s1');
     expect(JSON.parse(posted.result.text)).toEqual({
       format: 'arara-session/1',

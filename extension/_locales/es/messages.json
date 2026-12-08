@@ -3,91 +3,13 @@
     "message": "Arara Browser"
   },
   "extensionDescription": {
-    "message": "Conecta ChatGPT del navegador al chat de Arara Code y permite que la IA del IDE use las pestañas de tu navegador."
+    "message": "Conecta tu navegador con Arara Code para que la IA del IDE pueda usar tus pestañas."
   },
   "connected": {
     "message": "Conectado"
   },
-  "disconnected": {
-    "message": "Desconectado"
-  },
-  "instructions": {
-    "message": "Pega el código de Arara Code › Configuración › Arara Browser."
-  },
-  "codeLabel": {
-    "message": "Código de conexión"
-  },
-  "show": {
-    "message": "Mostrar código"
-  },
-  "hide": {
-    "message": "Ocultar código"
-  },
-  "connect": {
-    "message": "Conectar"
-  },
-  "disconnect": {
-    "message": "Desconectar"
-  },
-  "invalidCodeIde": {
-    "message": "Código no válido. Cópialo de nuevo en Arara Code."
-  },
-  "openIde": {
-    "message": "Abre Arara Code e inténtalo de nuevo."
-  },
-  "current": {
-    "message": "Versión $1"
-  },
   "updateFailed": {
     "message": "Versión $1 · Falló la búsqueda de actualizaciones"
-  },
-  "connectFirst": {
-    "message": "Conecta la IDE primero."
-  },
-  "ideDisconnected": {
-    "message": "La IDE no está conectada."
-  },
-  "disconnectedByIde": {
-    "message": "La IDE ha desconectado la sesión. Copia el código actual."
-  },
-  "busy": {
-    "message": "El navegador aún está atendiendo otra solicitud."
-  },
-  "noResponse": {
-    "message": "La extensión no respondió en esta pestaña. Recarga la extensión y la pestaña de ChatGPT."
-  },
-  "tabFailed": {
-    "message": "No se pudo abrir la pestaña de ChatGPT."
-  },
-  "invalidCode": {
-    "message": "Código no válido."
-  },
-  "stopFirst": {
-    "message": "Detén la solicitud actual antes de cambiar la conexión."
-  },
-  "userDisconnected": {
-    "message": "Navegador desconectado por el usuario."
-  },
-  "reloaded": {
-    "message": "La página se recargó después de la entrega. No se reenvió ningún mensaje; revisa la conversación en el navegador."
-  },
-  "tabClosed": {
-    "message": "La pestaña de ChatGPT se cerró antes de la confirmación. No se reenvió ningún mensaje."
-  },
-  "cancelled": {
-    "message": "Interrumpido."
-  },
-  "notReady": {
-    "message": "ChatGPT no está listo. Revisa la sesión y la página en el navegador."
-  },
-  "modelUnavailable": {
-    "message": "Modelo no disponible en esta conversación. Actualiza los modelos."
-  },
-  "unconfirmed": {
-    "message": "No se pudo confirmar el final de la respuesta. No se ejecutó ninguna acción."
-  },
-  "documentBusy": {
-    "message": "Documento ocupado"
   },
   "allowSites": {
     "message": "Permitir todos los sitios"
@@ -98,44 +20,11 @@
   "agentWorking": {
     "message": "La IA de Arara está usando este navegador"
   },
-  "outdatedDownload": {
-    "message": "Descargar actualización"
-  },
   "outdatedRefusal": {
     "message": "Arara Browser está desactualizado (versión $1, la más nueva es $2). Pide al usuario que lo actualice en Arara Code: Configuración › Arara Browser › Actualizar."
   },
-  "modelDescription": {
-    "message": "Modelo ofrecido por ChatGPT en el navegador."
-  },
   "checkingConnection": {
     "message": "Verificando la conexión…"
-  },
-  "connecting": {
-    "message": "Conectando…"
-  },
-  "disconnecting": {
-    "message": "Desconectando…"
-  },
-  "connectionOffline": {
-    "message": "Arara Code no disponible"
-  },
-  "disconnectNote": {
-    "message": "Desconectar puede interrumpir solicitudes en curso."
-  },
-  "disconnectFailed": {
-    "message": "No se pudo desconectar. Inténtalo de nuevo."
-  },
-  "connectionUnknown": {
-    "message": "Estado de conexión desconocido"
-  },
-  "connectionReadFailed": {
-    "message": "No se pudo consultar la conexión. Vuelve a abrir la ventana para comprobar su estado."
-  },
-  "expiredCode": {
-    "message": "Arara Code rechazó el código. Copia un código nuevo e inténtalo de nuevo."
-  },
-  "ideUnexpectedResponse": {
-    "message": "Arara Code devolvió una respuesta inesperada. Inténtalo de nuevo."
   },
   "siteAccess": {
     "message": "Acceso a sitios"
@@ -167,18 +56,6 @@
   "sitesRequestFailed": {
     "message": "No se pudo solicitar el acceso. Revisa los permisos de la extensión en el navegador."
   },
-  "updateRequired": {
-    "message": "Actualiza a la versión $1 para usar Arara Browser."
-  },
-  "updateHelpChromium": {
-    "message": "En Arara Code, abre Configuración › Arara Browser y elige Actualizar. Si descargas el ZIP, extráelo en la carpeta instalada y vuelve a cargar la extensión."
-  },
-  "updateHelpFirefox": {
-    "message": "Abre el XPI descargado en Firefox para instalar la actualización."
-  },
-  "updateHelpFirefoxZip": {
-    "message": "Extrae el ZIP y carga su manifiesto como extensión temporal en Firefox."
-  },
   "updateOpening": {
     "message": "Abriendo la descarga…"
   },
@@ -191,10 +68,37 @@
   "uiLanguage": {
     "message": "es"
   },
-  "connectionLabel": {
-    "message": "Conexión"
-  },
   "agentFinished": {
     "message": "La IA de Arara ha dejado de usar este navegador."
+  },
+  "installedVersion": {
+    "message": "Versión $1"
+  },
+  "updateCurrent": {
+    "message": "Actualizada"
+  },
+  "updatePending": {
+    "message": "ACTUALIZACIÓN PENDIENTE"
+  },
+  "statusConnected": {
+    "message": "Conectado"
+  },
+  "statusSearching": {
+    "message": "Buscando Arara Code…"
+  },
+  "detailConnected": {
+    "message": "¡Todo listo! La IA de Arara Code puede usar tus pestañas cuando lo pidas."
+  },
+  "detailSearching": {
+    "message": "Abre Arara Code en esta computadora. Se conecta solo, sin código."
+  },
+  "idesOne": {
+    "message": "Vinculado a $1 ventana de Arara Code."
+  },
+  "idesOther": {
+    "message": "Vinculado a $1 ventanas de Arara Code."
+  },
+  "actionInterrupted": {
+    "message": "El navegador se reinició durante esta acción, así que puede no haber terminado. Revisa la página antes de intentarlo de nuevo."
   }
 }

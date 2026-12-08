@@ -24,6 +24,8 @@ it('produces a reproducible installable ZIP with checksums and exactly the publi
   expect(manifest.version).toBe(pkg.version);
   expect(manifest.manifest_version).toBe(3);
   for (const name of [manifest.background.service_worker, manifest.action.default_popup, ...manifest.content_scripts.flatMap((script: { js: string[] }) => script.js)]) expect(files[name]).toBeDefined();
+  expect(files['content.js']).toBeUndefined();
+  expect(files['picker.js']).toBeUndefined();
   for (const [name, bytes] of Object.entries(files)) {
     expect(Buffer.from(bytes).equals(readFileSync(name === 'LICENSE' ? name : `extension/${name}`))).toBe(true);
     if (name.endsWith('.js')) expect(() => new Script(Buffer.from(bytes).toString(), { filename: name })).not.toThrow();

@@ -7,14 +7,14 @@ permissions:
   contents: read
 concurrency:
   group: browser-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ github.ref == 'refs/heads/main' && fromJSON('["ubuntu-latest","windows-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
         node: ['22', '24']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
