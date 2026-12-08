@@ -11,18 +11,6 @@
   "updateFailed": {
     "message": "Versão $1 · Falha ao verificar atualização"
   },
-  "cancelled": {
-    "message": "Interrompido."
-  },
-  "notReady": {
-    "message": "O ChatGPT não está pronto. Confira o login e a página no navegador."
-  },
-  "modelUnavailable": {
-    "message": "Modelo indisponível nesta conversa. Atualize os modelos."
-  },
-  "unconfirmed": {
-    "message": "Não foi possível confirmar o fim da resposta. Nenhuma ação executada."
-  },
   "allowSites": {
     "message": "Permitir todos os sites"
   },
@@ -34,9 +22,6 @@
   },
   "outdatedRefusal": {
     "message": "O Arara Browser está desatualizado (versão $1, a mais nova é $2). Peça para o usuário atualizar no Arara Code: Configurações › Arara Browser › Atualizar."
-  },
-  "modelDescription": {
-    "message": "Modelo oferecido pelo ChatGPT no navegador."
   },
   "checkingConnection": {
     "message": "Verificando conexão…"

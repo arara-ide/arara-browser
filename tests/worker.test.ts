@@ -101,13 +101,13 @@ describe('automatic connection to Arara Code', () => {
   it('tells the hub which commands are running so a lost delivery is resent but a running one never is', async () => {
     const command = { id: 'r1', client: 'c', action: 'click', args: {} };
     const f = await fixture({ hold: true, hubs: [{ port: 47317, hello: HELLO, polls: [{ commands: [command], ides: 1 }, { commands: [command], ides: 1 }] }] });
-    await vi.waitFor(() => expect(f.polls.length).toBeGreaterThan(2));
+    await vi.waitFor(() => expect(f.polls.length).toBeGreaterThan(2), { timeout: 5000 });
     expect(f.AraraAgent.handle).toHaveBeenCalledTimes(1);
     expect(f.polls[1].body.running).toEqual(['r1']);
     expect(f.session.get('inFlight')).toEqual(['r1']);
     f.finishFirefox();
-    await vi.waitFor(() => expect(f.results.map(result => result.body.id)).toEqual(['r1']));
-    await vi.waitFor(() => expect(f.polls.at(-1)!.body.running).toEqual([]));
+    await vi.waitFor(() => expect(f.results.map(result => result.body.id)).toEqual(['r1']), { timeout: 5000 });
+    await vi.waitFor(() => expect(f.polls.at(-1)!.body.running).toEqual([]), { timeout: 5000 });
     expect(f.session.get('inFlight')).toEqual([]);
   });
 

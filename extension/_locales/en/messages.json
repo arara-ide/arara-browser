@@ -11,18 +11,6 @@
   "updateFailed": {
     "message": "Version $1 · Update check failed"
   },
-  "cancelled": {
-    "message": "Stopped."
-  },
-  "notReady": {
-    "message": "ChatGPT is not ready. Check your sign-in and the page in the browser."
-  },
-  "modelUnavailable": {
-    "message": "Model unavailable in this conversation. Refresh the models."
-  },
-  "unconfirmed": {
-    "message": "Could not confirm the end of the response. No action was taken."
-  },
   "allowSites": {
     "message": "Allow all sites"
   },
@@ -34,9 +22,6 @@
   },
   "outdatedRefusal": {
     "message": "Arara Browser is outdated (version $1, latest $2). Ask the user to update it in Arara Code: Settings › Arara Browser › Update."
-  },
-  "modelDescription": {
-    "message": "Model offered by ChatGPT in the browser."
   },
   "checkingConnection": {
     "message": "Checking connection…"

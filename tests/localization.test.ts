@@ -16,7 +16,7 @@ it('ships complete native Chrome catalogs with matching substitution parameters'
   for (const ref of JSON.stringify(manifest).matchAll(/__MSG_(\w+)__/g)) expect(catalogs[0][ref[1]], ref[1]).toBeDefined();
 });
 it('resolves every static popup and runtime reference from the native catalogs', () => {
-  for (const file of ['popup.js', 'background.js', 'content.js', 'cursor.js']) {
+  for (const file of ['popup.js', 'background.js', 'agent.js', 'agent-tabs.js', 'agent-worker.js', 'agent-input.js', 'agent-dom.js', 'cursor.js']) {
     for (const ref of readFileSync(`extension/${file}`, 'utf8').matchAll(/(?:chrome\.i18n\.getMessage\(|\bmessage\(|setText\('[^']+',\s*)'([^']+)'/g)) expect(catalogs[0][ref[1]], `${file}: ${ref[1]}`).toBeDefined();
   }
   for (const ref of readFileSync('extension/popup.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)) expect(catalogs[0][ref[1]], ref[1]).toBeDefined();
