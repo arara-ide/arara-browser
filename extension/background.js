@@ -3,8 +3,8 @@ const HUB_PORTS = [47317, 47318, 47319, 47320, 47321];
 const HUB_PROTOCOL = 'arara-browser-hub/1';
 const POLL_WAIT_MS = 8000, RETRY_MS = 2000;
 const firefox = typeof globalThis.browser?.runtime?.getBrowserInfo === 'function';
-let hub, worker, polling, retry, agentRefusal, orphans;
-const pending = [], inFlight = new Set();
+let hub, worker, polling, retry, agentRefusal, orphans, flushing;
+const pending = [], inFlight = new Set(), outbox = new Map();
 const validPort = port => Number.isInteger(port) && port > 1023 && port < 65536;
 
 function browserName() {
@@ -41,8 +41,23 @@ async function post(path, data, wait = 0) {
   return response.json();
 }
 
-const report = (id, result) => post('/browser/result', { id, result });
-const remember = () => chrome.storage.session.set({ inFlight: [...inFlight] });
+const unfinished = () => [...new Set([...inFlight, ...outbox.keys()])];
+const remember = () => chrome.storage.session.set({ inFlight: unfinished() });
+
+function flush() {
+  return flushing ??= (async () => {
+    while (hub && outbox.size) {
+      const [id, result] = outbox.entries().next().value;
+      await post('/browser/result', { id, result });
+      outbox.delete(id);
+    }
+  })().catch(() => {}).finally(() => { flushing = null; });
+}
+
+async function report(id, result) {
+  outbox.set(id, result);
+  await flush();
+}
 
 async function run(command) {
   try { await globalThis.AraraAgent?.handle(command, report, agentRefusal); }
@@ -66,10 +81,8 @@ async function drain() {
 
 async function reportOrphans() {
   orphans ??= ((await chrome.storage.session.get('inFlight')).inFlight ?? []).filter(id => typeof id === 'string' && !inFlight.has(id));
-  while (orphans.length) {
-    await report(orphans[0], { error: chrome.i18n.getMessage('actionInterrupted') });
-    orphans.shift();
-  }
+  for (const id of orphans.splice(0)) outbox.set(id, { error: chrome.i18n.getMessage('actionInterrupted') });
+  await flush();
   await remember();
 }
 
@@ -97,7 +110,7 @@ async function runPoll() {
     await reportOrphans();
     await setStatus({ ok: true, ides: (await chrome.storage.session.get('connectionStatus')).connectionStatus?.ides ?? 1 });
     wait = POLL_WAIT_MS;
-    const reply = await post('/browser/poll', { name: browserName(), version, outdated: update ? { latest: update.version } : null, wait, running: [...inFlight] });
+    const reply = await post('/browser/poll', { name: browserName(), version, outdated: update ? { latest: update.version } : null, wait, running: unfinished() });
     if (reply?.reload === true && !globalThis.AraraAgent?.busy) { chrome.runtime.reload(); return { ok: true }; }
     await setStatus({ ok: true, ides: Number.isInteger(reply?.ides) && reply.ides > 0 ? reply.ides : 1 });
     await dispatch(reply?.commands);
