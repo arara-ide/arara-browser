@@ -15,16 +15,18 @@ const NESTED = '<!doctype html><title>Nested</title><style>html,body{margin:0;he
 const site = createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(req.url.includes('nested') ? NESTED : req.url.includes('many') ? MANY : req.url.includes('late') ? LATE : req.url.includes('long') ? LONG : PAGE));
 const sitePort = await listen(site);
 const queue = [], results = new Map();
-const token = 'a'.repeat(48);
 const ide = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
-  if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(403).end();
-  const body = JSON.parse(raw || '{}');
   const reply = value => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
-  if (req.url === '/poll') return reply({ job: null, cancel: null, agent: queue.length > 0 });
-  if (req.url === '/agent/poll') return reply({ command: queue.shift() ?? null });
-  if (req.url === '/agent/result') { results.get(body.id)?.(body.result); return reply({}); }
-  reply({});
+  if (req.url === '/arara/hello') return reply({ app: 'arara-code', protocol: 'arara-browser-hub/1' });
+  const body = JSON.parse(raw || '{}');
+  if (!/^chrome-extension:\/\//.test(req.headers.origin ?? '')) return res.writeHead(403).end();
+  if (req.url === '/browser/poll') {
+    if (!queue.length) await new Promise(resolve => setTimeout(resolve, 100));
+    return reply({ commands: queue.splice(0), ides: 1 });
+  }
+  if (req.url === '/browser/result') { results.get(body.id)?.(body.result); return reply({}); }
+  res.writeHead(404).end();
 });
 const idePort = await listen(ide);
 const profile = await mkdtemp(join(tmpdir(), 'arara-browser-agent-'));
@@ -41,13 +43,13 @@ try {
   const first = await context.newPage(); await first.goto(url);
   const second = await context.newPage(); await second.goto(`${url}?second`);
   await first.bringToFront();
-  await worker.evaluate(connection => chrome.storage.local.set({ connection }), { port: idePort, token });
+  await worker.evaluate(port => chrome.storage.local.set({ hubPorts: [port] }), idePort);
   let sequence = 0;
   const run = (action, args = {}) => new Promise((resolve, reject) => {
     const id = `c${++sequence}`;
     const timer = setTimeout(() => { results.delete(id); reject(new Error(`Agent action timed out: ${action}`)); }, 15000);
     results.set(id, result => { clearTimeout(timer); results.delete(id); resolve(result); });
-    queue.push({ id, action, args });
+    queue.push({ id, client: 'test', action, args });
   });
   const pages = (await run('list_pages')).text.split('\n');
   const firstId = Number(/pageId=(\d+)/.exec(pages.find(line => line.endsWith(url)) ?? '')?.[1]);

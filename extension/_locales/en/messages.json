@@ -8,71 +8,8 @@
   "connected": {
     "message": "Connected"
   },
-  "disconnected": {
-    "message": "Disconnected"
-  },
-  "instructions": {
-    "message": "Paste the code from Arara Code › Settings › Arara Browser."
-  },
-  "codeLabel": {
-    "message": "Connection code"
-  },
-  "show": {
-    "message": "Show code"
-  },
-  "hide": {
-    "message": "Hide code"
-  },
-  "connect": {
-    "message": "Connect"
-  },
-  "disconnect": {
-    "message": "Disconnect"
-  },
-  "invalidCodeIde": {
-    "message": "Invalid code. Copy it again in Arara Code."
-  },
-  "openIde": {
-    "message": "Open Arara Code and try again."
-  },
-  "current": {
-    "message": "Version $1"
-  },
   "updateFailed": {
     "message": "Version $1 · Update check failed"
-  },
-  "connectFirst": {
-    "message": "Connect the IDE first."
-  },
-  "ideDisconnected": {
-    "message": "The IDE is not connected."
-  },
-  "disconnectedByIde": {
-    "message": "Disconnected by the IDE. Copy the current code."
-  },
-  "busy": {
-    "message": "The browser is still handling another request."
-  },
-  "noResponse": {
-    "message": "The extension did not respond in this tab. Reload the extension and the ChatGPT tab."
-  },
-  "tabFailed": {
-    "message": "Could not open the ChatGPT tab."
-  },
-  "invalidCode": {
-    "message": "Invalid code."
-  },
-  "stopFirst": {
-    "message": "Stop the current request before changing the connection."
-  },
-  "userDisconnected": {
-    "message": "Browser disconnected by the user."
-  },
-  "reloaded": {
-    "message": "The page reloaded after delivery. No message was resent; check the conversation in the browser."
-  },
-  "tabClosed": {
-    "message": "The ChatGPT tab closed before confirmation. No message was resent."
   },
   "cancelled": {
     "message": "Stopped."
@@ -86,9 +23,6 @@
   "unconfirmed": {
     "message": "Could not confirm the end of the response. No action was taken."
   },
-  "documentBusy": {
-    "message": "Document busy"
-  },
   "allowSites": {
     "message": "Allow all sites"
   },
@@ -98,9 +32,6 @@
   "agentWorking": {
     "message": "Arara AI is using this browser"
   },
-  "outdatedDownload": {
-    "message": "Download update"
-  },
   "outdatedRefusal": {
     "message": "Arara Browser is outdated (version $1, latest $2). Ask the user to update it in Arara Code: Settings › Arara Browser › Update."
   },
@@ -109,33 +40,6 @@
   },
   "checkingConnection": {
     "message": "Checking connection…"
-  },
-  "connecting": {
-    "message": "Connecting…"
-  },
-  "disconnecting": {
-    "message": "Disconnecting…"
-  },
-  "connectionOffline": {
-    "message": "Arara Code offline"
-  },
-  "disconnectNote": {
-    "message": "Disconnecting can stop requests in progress."
-  },
-  "disconnectFailed": {
-    "message": "Couldn’t disconnect. Try again."
-  },
-  "connectionUnknown": {
-    "message": "Connection status unknown"
-  },
-  "connectionReadFailed": {
-    "message": "Couldn’t read the connection. Reopen the popup to check its status."
-  },
-  "expiredCode": {
-    "message": "Arara Code rejected the code. Copy a new code and try again."
-  },
-  "ideUnexpectedResponse": {
-    "message": "Arara Code returned an unexpected response. Try again."
   },
   "siteAccess": {
     "message": "Site access"
@@ -167,18 +71,6 @@
   "sitesRequestFailed": {
     "message": "Couldn’t request access. Check this extension’s permissions in your browser."
   },
-  "updateRequired": {
-    "message": "Update to version $1 to use Arara Browser."
-  },
-  "updateHelpChromium": {
-    "message": "In Arara Code, open Settings › Arara Browser and select Update. If you download the ZIP, extract it to the installed folder and reload the extension."
-  },
-  "updateHelpFirefox": {
-    "message": "Open the downloaded XPI in Firefox to install the update."
-  },
-  "updateHelpFirefoxZip": {
-    "message": "Extract the ZIP and load its manifest as a temporary extension in Firefox."
-  },
   "updateOpening": {
     "message": "Opening download…"
   },
@@ -190,9 +82,6 @@
   },
   "uiLanguage": {
     "message": "en"
-  },
-  "connectionLabel": {
-    "message": "Connection"
   },
   "agentFinished": {
     "message": "Arara AI has stopped using this browser."
@@ -206,7 +95,25 @@
   "updatePending": {
     "message": "UPDATE PENDING"
   },
-  "chatgptDisabled": {
-    "message": "The ChatGPT integration is disabled."
+  "statusConnected": {
+    "message": "Connected"
+  },
+  "statusSearching": {
+    "message": "Looking for Arara Code…"
+  },
+  "detailConnected": {
+    "message": "All set! The Arara Code AI can use your tabs when you ask."
+  },
+  "detailSearching": {
+    "message": "Open Arara Code on this computer. It connects by itself, no code needed."
+  },
+  "idesOne": {
+    "message": "Linked to $1 Arara Code window."
+  },
+  "idesOther": {
+    "message": "Linked to $1 Arara Code windows."
+  },
+  "actionInterrupted": {
+    "message": "The browser restarted during this action, so it may not have finished. Check the page before trying again."
   }
 }

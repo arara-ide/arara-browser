@@ -6,6 +6,7 @@
   --brand-blue: #0d6efd;
   --brand-cyan: #00d2ff;
   --brand-gold: #ffc107;
+  --brand-green: #1f9d55;
   --surface: var(--brand-paper);
   --text: var(--brand-ink);
   --muted: color-mix(in srgb, var(--text) 72%, var(--surface));
@@ -17,6 +18,10 @@
   --on-primary: var(--brand-paper);
   --focus: var(--primary);
   --attention: color-mix(in srgb, var(--brand-gold) 40%, var(--brand-ink));
+  --online: color-mix(in srgb, var(--brand-green) 85%, var(--brand-ink));
+  --waiting: var(--attention);
+  --logo-size: 4rem;
+  --signal-size: .875rem;
   --popup-width: 320px;
   --radius: .375rem;
   --space-xs: .25rem;
@@ -38,6 +43,7 @@
     --field: var(--brand-panel);
     --focus: var(--brand-cyan);
     --attention: var(--brand-gold);
+    --online: color-mix(in srgb, var(--brand-green) 70%, var(--brand-paper));
   }
 }
 
@@ -65,7 +71,7 @@ main > * + * {
   padding-block-start: var(--space-md);
 }
 
-.brand, .section-heading, .actions {
+.section-heading {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -77,38 +83,60 @@ main > * + * {
   margin-block-end: var(--space-sm);
 }
 
-.brand img { flex: none; }
 h1, h2, p { margin: 0; }
 h1 { font-size: var(--text-title); font-weight: 650; }
 h2 { font-size: var(--text-body); font-weight: 650; }
 
-#connection, #sites-status {
+#sites-status {
   color: var(--muted);
   font-size: var(--text-small);
 }
 
-#connection[data-state=connected] { color: var(--focus); }
-label { display: block; font-weight: 550; }
-#instructions, #sites-help, #disconnect-note { color: var(--muted); }
-#instructions { margin-block: var(--space-xs) var(--space-sm); }
+#sites-help { color: var(--muted); }
 
-.code-field { display: flex; }
-
-input, button { min-block-size: var(--control-size); }
-
-input {
-  flex: 1;
-  min-inline-size: 0;
-  padding: var(--space-xs) var(--space-sm);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--field);
-  color: var(--text);
-  font: var(--text-body)/1.45 var(--font-code);
+.hero {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  text-align: center;
+  padding-block: var(--space-sm);
 }
 
-input[aria-invalid=true] { border-color: var(--attention); }
-.actions { margin-block-start: var(--space-sm); }
+.logo { position: relative; inline-size: var(--logo-size); block-size: var(--logo-size); }
+.logo img { display: block; inline-size: 100%; block-size: 100%; }
+.signal {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: var(--signal-size);
+  block-size: var(--signal-size);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--muted);
+}
+.logo[data-state=connected] .signal { background: var(--online); }
+.logo[data-state=searching] .signal { background: var(--waiting); }
+
+.pill {
+  padding: var(--space-xs) var(--space-md);
+  border-radius: 999rem;
+  background: var(--raised);
+  font-size: var(--text-small);
+  font-weight: 650;
+}
+.pill[data-state=connected] { color: var(--online); }
+.pill[data-state=searching] { color: var(--waiting); }
+.detail { color: var(--muted); max-inline-size: 26ch; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .logo[data-state=searching] .signal { animation: searching 1.6s ease-in-out infinite; }
+  .logo[data-state=connected] img { animation: arrive .4s ease-out; }
+}
+
+@keyframes searching { 50% { opacity: .35; transform: scale(.8); } }
+@keyframes arrive { from { transform: scale(.92); } to { transform: none; } }
+
+button { min-block-size: var(--control-size); }
 
 button {
   max-inline-size: 100%;
@@ -128,8 +156,7 @@ button:disabled { opacity: .65; cursor: default; }
 
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .feedback:not(:empty) { margin-block-start: var(--space-sm); }
-#status, #update-result, #sites-result { color: var(--text); }
-#code[aria-invalid=true] { outline-color: var(--attention); }
+#update-result, #sites-result { color: var(--text); }
 #sites { margin-block-start: var(--space-sm); }
 
 #version { color: var(--muted); }
@@ -150,7 +177,7 @@ button.update-badge {
 }
 
 @media (forced-colors: active) {
-  :root { --focus: Highlight; --attention: CanvasText; }
+  :root { --focus: Highlight; --attention: CanvasText; --online: CanvasText; --waiting: CanvasText; }
   button { border-color: ButtonText; }
 }
 

@@ -3,12 +3,8 @@ document.documentElement.lang = message('uiLanguage');
 for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = message(element.dataset.i18n);
 const q = id => document.getElementById(id);
 const action = type => chrome.runtime.sendMessage({ type });
-const encode = value => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const freshness = 45000;
-const pairingErrors = new Set(['invalidCode', 'expiredCode', 'ideUnexpectedResponse', 'disconnectedByIde', 'stopFirst']);
-const failedReads = new Set();
-let savedConnection, connectionStatus, pending, expiry;
-let ready = false, editing = false, invalid = false, connectionRevision = 0, statusRevision = 0;
+const freshness = 20000;
+let connectionStatus, ready = false, statusRevision = 0, expiry;
 
 function setText(id, key, value) {
   const text = key ? message(key, value) : '';
@@ -16,139 +12,42 @@ function setText(id, key, value) {
 }
 
 function connected() {
-  return Boolean(savedConnection && connectionStatus?.ok && Date.now() - connectionStatus.time < freshness);
+  return Boolean(connectionStatus?.ok && Date.now() - connectionStatus.time < freshness);
 }
 
-function setCodeVisibility(show) {
-  q('code').type = show ? 'text' : 'password';
-  setText('show', show ? 'hide' : 'show');
-}
-
-function syncCode() {
-  if (editing) return;
-  q('code').value = savedConnection ? encode(savedConnection) : '';
-  setCodeVisibility(false);
+function idesText(count) {
+  const formatted = new Intl.NumberFormat(message('uiLanguage')).format(count);
+  return message(new Intl.PluralRules(message('uiLanguage')).select(count) === 'one' ? 'idesOne' : 'idesOther', formatted);
 }
 
 function renderConnection() {
   clearTimeout(expiry);
-  const online = connected();
-  const button = q('connect');
-  const focusInPairing = online && (q('pairing').contains(document.activeElement) || document.activeElement === q('show'));
-  const state = pending ?? (!ready ? 'checkingConnection' : online ? 'connected' : failedReads.size ? 'connectionUnknown' : savedConnection ? 'connectionOffline' : 'disconnected');
-  setText('connection', state);
+  const state = !ready ? 'checking' : connected() ? 'connected' : 'searching';
+  setText('connection', { checking: 'checkingConnection', connected: 'statusConnected', searching: 'statusSearching' }[state]);
+  setText('detail', state === 'connected' ? 'detailConnected' : 'detailSearching');
   q('connection').dataset.state = state;
-  q('pairing').hidden = online;
-  q('show').hidden = online;
-  if (online) setCodeVisibility(false);
-  q('disconnect-note').hidden = !online;
-  q('code').readOnly = Boolean(pending);
-  button.disabled = !ready || Boolean(pending);
-  setText('connect', online ? 'disconnect' : 'connect');
-  button.classList.toggle('secondary', online);
-  if (online) button.setAttribute('aria-describedby', 'disconnect-note');
-  else button.removeAttribute('aria-describedby');
-  if (focusInPairing && !button.disabled) button.focus();
-  if (online) expiry = setTimeout(renderConnection, Math.max(1, freshness - (Date.now() - connectionStatus.time)));
+  q('logo').dataset.state = state;
+  const ides = state === 'connected' && Number.isInteger(connectionStatus.ides) && connectionStatus.ides > 0 ? idesText(connectionStatus.ides) : '';
+  if (q('ides').textContent !== ides) q('ides').textContent = ides;
+  q('ides').hidden = !ides;
+  if (state === 'connected') expiry = setTimeout(renderConnection, Math.max(1, freshness - (Date.now() - connectionStatus.time)));
 }
-
-function invalidCode(key) {
-  invalid = true;
-  q('code').setAttribute('aria-invalid', 'true');
-  setText('status', key);
-}
-
-function clearInvalidCode() {
-  if (!invalid) return;
-  invalid = false;
-  q('code').removeAttribute('aria-invalid');
-  setText('status');
-}
-
-q('show').onclick = () => setCodeVisibility(q('code').type === 'password');
-q('code').oninput = () => {
-  editing = true;
-  clearInvalidCode();
-};
-
-function decodeCode(raw) {
-  try {
-    const value = JSON.parse(atob(raw.trim().replace(/-/g, '+').replace(/_/g, '/')));
-    if (value && Number.isInteger(value.port) && value.port >= 1 && value.port <= 65535 &&
-        typeof value.token === 'string' && /^[\w-]{40,100}$/.test(value.token)) return value;
-  } catch {}
-}
-
-q('connection-form').onsubmit = async event => {
-  event.preventDefault();
-  if (!ready || pending) return;
-  const wasConnected = connected();
-  const connection = wasConnected ? undefined : decodeCode(q('code').value);
-  if (!wasConnected && !connection) {
-    invalidCode('invalidCodeIde');
-    q('code').focus();
-    return;
-  }
-
-  const focused = document.activeElement;
-  const initialConnectionRevision = connectionRevision;
-  const initialStatusRevision = statusRevision;
-  clearInvalidCode();
-  setText('status');
-  pending = wasConnected ? 'disconnecting' : 'connecting';
-  renderConnection();
-  const fallback = wasConnected ? 'disconnectFailed' : 'openIde';
-  try {
-    const result = wasConnected ? await action('disconnect') : await chrome.runtime.sendMessage({ type: 'connect', connection });
-    if (result?.ok === true) {
-      failedReads.clear();
-      if (connectionRevision === initialConnectionRevision) savedConnection = connection;
-      if (statusRevision === initialStatusRevision) connectionStatus = wasConnected ? undefined : { ok: true, time: Date.now() };
-      editing = false;
-      syncCode();
-    } else {
-      const reason = pairingErrors.has(result?.reason) ? result.reason : fallback;
-      if (reason === 'expiredCode' || reason === 'invalidCode') invalidCode(reason);
-      else setText('status', reason);
-    }
-  } catch {
-    setText('status', fallback);
-  } finally {
-    pending = undefined;
-    renderConnection();
-    if (document.activeElement === focused || document.activeElement === document.body) {
-      if (connected() && (focused === q('connect') || focused === q('code'))) q('connect').focus();
-      else if (focused === q('connect')) q(wasConnected && !savedConnection ? 'code' : 'connect').focus();
-    }
-  }
-};
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.connection) {
-    connectionRevision++;
-    savedConnection = changes.connection.newValue;
-    syncCode();
-  } else if (area === 'session' && changes.connectionStatus) {
-    statusRevision++;
-    const previous = connectionStatus?.reason;
-    connectionStatus = changes.connectionStatus.newValue;
-    const reason = connectionStatus?.reason;
-    if (!pending && reason !== previous && (reason === 'disconnectedByIde' || reason === 'expiredCode')) setText('status', reason);
-  } else return;
-  if (failedReads.delete(area) && !failedReads.size && q('status').textContent === message('connectionReadFailed')) setText('status');
+  if (area !== 'session' || !changes.connectionStatus) return;
+  statusRevision++;
+  connectionStatus = changes.connectionStatus.newValue;
+  ready = true;
   renderConnection();
 });
 
-void Promise.allSettled([chrome.storage.local.get('connection'), chrome.storage.session.get('connectionStatus')]).then(([local, session]) => {
-  if (!connectionRevision && local.status === 'fulfilled') savedConnection = local.value.connection;
-  if (!statusRevision && session.status === 'fulfilled') connectionStatus = session.value.connectionStatus;
-  if (!connectionRevision && local.status === 'rejected') failedReads.add('local');
-  if (!statusRevision && session.status === 'rejected') failedReads.add('session');
-  if (failedReads.size) setText('status', 'connectionReadFailed');
-  else if (connectionStatus?.reason === 'disconnectedByIde' || connectionStatus?.reason === 'expiredCode') setText('status', connectionStatus.reason);
-  syncCode();
-  ready = true;
+renderConnection();
+void chrome.storage.session.get('connectionStatus').then(session => {
+  if (!statusRevision) connectionStatus = session.connectionStatus;
+}, () => {}).finally(() => {
+  ready = ready || Boolean(connectionStatus);
   renderConnection();
+  void action('wake').then(() => { ready = true; renderConnection(); }, () => { ready = true; renderConnection(); });
 });
 
 const current = chrome.runtime.getManifest().version;

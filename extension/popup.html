@@ -8,29 +8,16 @@
 </head>
 <body>
   <main>
-    <header class="brand">
-      <img src="arara.svg" alt="" width="28" height="28">
-      <h1 data-i18n="extensionName"></h1>
-    </header>
-    <form id="connection-form" method="post">
-      <div class="section-heading">
-        <h2 data-i18n="connectionLabel"></h2>
-        <p id="connection" role="status" data-i18n="checkingConnection"></p>
+    <section class="hero" aria-labelledby="title">
+      <div class="logo" id="logo" data-state="checking">
+        <img src="arara.svg" alt="" width="64" height="64">
+        <span class="signal" aria-hidden="true"></span>
       </div>
-      <div id="pairing">
-        <label for="code" data-i18n="codeLabel"></label>
-        <p id="instructions" data-i18n="instructions"></p>
-        <div class="code-field">
-          <input id="code" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-describedby="instructions status">
-        </div>
-      </div>
-      <p id="disconnect-note" hidden data-i18n="disconnectNote"></p>
-      <div class="actions">
-        <button id="connect" type="submit" disabled data-i18n="connect"></button>
-        <button id="show" type="button" class="secondary" aria-controls="code" data-i18n="show"></button>
-      </div>
-      <p id="status" class="feedback" role="status"></p>
-    </form>
+      <h1 id="title" data-i18n="extensionName"></h1>
+      <p id="connection" class="pill" role="status" data-state="checking" data-i18n="checkingConnection"></p>
+      <p id="detail" class="detail" data-i18n="detailSearching"></p>
+      <p id="ides" class="detail" hidden></p>
+    </section>
     <section id="update-panel">
       <div class="section-heading version-row">
         <p id="version" tabindex="-1"></p>
