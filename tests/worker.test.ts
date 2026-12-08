@@ -65,7 +65,9 @@ describe('automatic connection to Arara Code', () => {
     const f = await fixture({ hubs: [{ port: 47317, hello: { app: 'other-app' } }, { port: 47318 }, { port: 47319, hello: HELLO }] });
     await vi.waitFor(() => expect(f.session.get('connectionStatus')).toMatchObject({ ok: true, ides: 1 }));
     expect(f.polls[0]).toMatchObject({ port: 47319, body: { worker: 'worker-1', name: 'Chrome', version: '0.4.0', wait: 8000 } });
-    await vi.waitFor(() => expect(f.polls.length).toBeGreaterThan(2));
+    const started = Date.now();
+    await vi.waitFor(() => expect(f.polls.length).toBeGreaterThan(2), { timeout: 5000 });
+    expect(Date.now() - started, 'a hub that answers at once is not polled in a busy loop').toBeGreaterThanOrEqual(900);
     expect(f.local.has('connection')).toBe(false);
     expect(f.request.mock.calls.some(([url]) => String(url).includes(':47317/browser/'))).toBe(false);
   });
