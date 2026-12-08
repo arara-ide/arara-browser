@@ -110,11 +110,12 @@ async function runPoll() {
     await reportOrphans();
     await setStatus({ ok: true, ides: (await chrome.storage.session.get('connectionStatus')).connectionStatus?.ides ?? 1 });
     wait = POLL_WAIT_MS;
+    const started = Date.now();
     const reply = await post('/browser/poll', { name: browserName(), version, outdated: update ? { latest: update.version } : null, wait, running: unfinished() });
     if (reply?.reload === true && !globalThis.AraraAgent?.busy) { chrome.runtime.reload(); return { ok: true }; }
     await setStatus({ ok: true, ides: Number.isInteger(reply?.ides) && reply.ides > 0 ? reply.ides : 1 });
     await dispatch(reply?.commands);
-    schedule(0);
+    schedule(reply?.commands?.length || Date.now() - started >= 1000 ? 0 : 1000);
     return { ok: true };
   } catch {
     hub = undefined;

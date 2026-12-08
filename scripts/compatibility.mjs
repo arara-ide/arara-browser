@@ -1,6 +1,5 @@
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
@@ -22,22 +21,24 @@ const context = await chromium.launchPersistentContext(profile, {
   channel: 'chromium', headless: true,
   args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
 });
-const token = randomBytes(32).toString('base64url');
+let hubMode = 'other';
 let release = { tag_name: 'v99.0.0', assets: [{ name: 'arara-browser-99.0.0.zip', state: 'uploaded', browser_download_url: 'https://github.com/arara-ide/arara-browser/releases/download/v99.0.0/arara-browser-99.0.0.zip' }] };
 let releaseStatus = 200, releaseRequests = 0;
 const ide = createServer((request, response) => {
   request.resume();
   if (request.url === '/release') { releaseRequests++; return response.writeHead(releaseStatus, { 'content-type': 'application/json' }).end(JSON.stringify(release)); }
   if (request.url === '/cursor-fixture') return response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Cursor fixture</title><input aria-label="Fixture control" id="fixture-control">');
-  if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(403).end();
-  if (request.method !== 'POST' || request.url !== '/poll') return response.writeHead(404).end();
-  response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ job: null, cancel: null }));
+  if (request.url === '/arara/hello') return response.writeHead(hubMode === 'off' ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(hubMode === 'arara' ? { app: 'arara-code', protocol: 'arara-browser-hub/1' } : { app: 'another-local-app' }));
+  if (hubMode !== 'arara' || !/^chrome-extension:\/\//.test(request.headers.origin ?? '')) return response.writeHead(403).end();
+  if (request.method !== 'POST' || request.url !== '/browser/poll') return response.writeHead(404).end();
+  response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ commands: [], ides: 2 }));
 });
 try {
   await new Promise(resolve => ide.listen(0, '127.0.0.1', resolve));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const id = new URL(worker.url()).hostname;
   assert.equal(await worker.evaluate(() => chrome.runtime.getManifest().version), manifest.version);
+  await worker.evaluate(port => chrome.storage.local.set({ hubPorts: [port] }), ide.address().port);
   await worker.evaluate(url => { const original = globalThis.fetch; globalThis.fetch = (input, options) => original(String(input).startsWith('https://api.github.com/') ? url : input, options); }, `http://127.0.0.1:${ide.address().port}/release`);
   await worker.evaluate(async () => { await poll(); await chrome.storage.local.remove('releaseCheck'); });
   const page = await context.newPage();
@@ -91,45 +92,28 @@ try {
   await page.waitForFunction(() => document.querySelector('#update-status').hidden && document.querySelector('#version').title === chrome.i18n.getMessage('updateFailed', chrome.runtime.getManifest().version));
   await worker.evaluate(async () => { for (let i = 0; i < 10; i++) await poll(); });
   assert.equal(releaseRequests, failedRequests, 'popup reopen and background polling respect the ten-minute failure cooldown');
-  assert.equal(await page.locator('#connect').isEnabled(), true);
-  const message = key => page.evaluate(name => chrome.i18n.getMessage(name), key);
-  assert.equal(await page.locator('#copy, #disconnect, #chatgpt').count(), 0, 'one connection button, no copy or ChatGPT buttons');
-  assert.equal(await page.locator('#connect').innerText(), await message('connect'));
-  assert.equal(await page.locator('.code-field button').count(), 0, 'Show sits below the field');
-  assert.equal(await page.locator('#pairing').isVisible(), true);
-  assert.equal(await page.locator('#show').isVisible(), true);
-  await page.locator('#code').focus();
-  await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'connect');
-  await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'show');
-  await page.keyboard.press('Shift+Tab');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'connect');
-  await page.locator('#code').fill('invalid-code');
-  await page.locator('#code').press('Enter');
-  await page.waitForFunction(() => document.querySelector('#status').textContent === chrome.i18n.getMessage('invalidCodeIde') && !document.querySelector('#connect').disabled);
-  assert.equal(await page.locator('#code').getAttribute('aria-invalid'), 'true');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'code');
-  await page.locator('#code').fill('');
-  await worker.evaluate(connection => chrome.storage.local.set({ connection }), { port: ide.address().port, token });
-  await page.waitForFunction(text => document.querySelector('#connect').textContent === text, await message('disconnect'));
-  const connectedAt = await worker.evaluate(async () => (await chrome.storage.session.get('connectionStatus')).connectionStatus.time);
-  await page.waitForFunction(async time => {
-    const { connectionStatus } = await chrome.storage.session.get('connectionStatus');
-    return connectionStatus?.ok === true && connectionStatus.time > time;
-  }, connectedAt);
-  assert.equal(await page.locator('#connect').innerText(), await message('disconnect'));
-  assert.equal(await page.locator('#connect').evaluate(node => node.classList.contains('secondary')), true);
-  assert.equal(await page.locator('#pairing').isVisible(), false);
-  assert.equal(await page.locator('#show').isVisible(), false);
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'connect');
-  assert.equal(await page.locator('#status').innerText(), '');
-  await page.locator('#connect').click();
-  await page.waitForFunction(() => document.querySelector('#connect').textContent === chrome.i18n.getMessage('connect') && !document.querySelector('#connect').disabled);
-  assert.equal(await page.locator('#pairing').isVisible(), true);
-  assert.equal(await page.locator('#show').isVisible(), true);
-  assert.equal(await page.locator('#status').innerText(), '');
-  assert.equal(await page.locator('#code').inputValue(), '');
+  const message = (key, value) => page.evaluate(([name, arg]) => chrome.i18n.getMessage(name, arg), [key, value]);
+  const shows = (key, value) => message(key, value).then(text => page.waitForFunction(expected => document.querySelector('#connection').textContent === expected, text, { timeout: 20000 }));
+  assert.equal(await page.locator('input, form, #connect, #code').count(), 0, 'no connection code or connect button');
+  await shows('statusSearching');
+  assert.equal(await page.locator('#detail').innerText(), await message('detailSearching'));
+  assert.equal(await page.locator('#logo').getAttribute('data-state'), 'searching', 'a port used by another app is not Arara Code');
+  hubMode = 'arara';
+  await shows('statusConnected');
+  assert.equal(await page.locator('#detail').innerText(), await message('detailConnected'));
+  await page.waitForFunction(text => document.querySelector('#ides').textContent === text, await message('idesOther', '2'));
+  assert.equal(await page.locator('#logo').getAttribute('data-state'), 'connected');
+  assert.equal(await page.locator('#connection').getAttribute('role'), 'status');
+  const pollsBefore = await worker.evaluate(async () => (await chrome.storage.session.get('connectionStatus')).connectionStatus.time);
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  const pollsAfter = await worker.evaluate(async () => (await chrome.storage.session.get('connectionStatus')).connectionStatus.time);
+  assert.ok(pollsAfter > pollsBefore, 'the connection keeps a heartbeat');
+  hubMode = 'off';
+  await shows('statusSearching');
+  hubMode = 'arara';
+  await shows('statusConnected');
+  hubMode = 'off';
+  await shows('statusSearching');
   await worker.evaluate(() => chrome.storage.local.set({ releaseCheck: { current: chrome.runtime.getManifest().version, checked: Date.now(), update: null } }));
   await page.locator('#update').waitFor({ state: 'hidden' });
   const zipUrl = 'https://github.com/arara-ide/arara-browser/releases/download/v99.0.0/arara-browser-99.0.0.zip';
@@ -153,7 +137,7 @@ try {
     await localized.setViewportSize({ width: 320, height: 600 });
     await localized.goto(`chrome-extension://${id}/popup.html`);
     assert.equal(await localized.locator('html').getAttribute('lang'), catalog.uiLanguage.message);
-    assert.equal(await localized.locator('#instructions').innerText(), catalog.instructions.message);
+    assert.equal(await localized.locator('#detail').innerText(), catalog.detailSearching.message);
     assert.equal(await localized.locator('#sites-help').innerText(), catalog.sitesHelp.message);
     await localized.locator('#update-status').waitFor();
     assert.equal(await localized.locator('#version').innerText(), catalog.installedVersion.message.replace('$1', manifest.version));
@@ -169,9 +153,13 @@ try {
   const dark = await page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor);
   assert.notEqual(light, dark, 'popup follows the browser color scheme');
   await page.emulateMedia({ forcedColors: 'active' });
-  await page.locator('#code').focus();
+  await worker.evaluate(url => chrome.storage.local.set({ releaseCheck: { current: chrome.runtime.getManifest().version, checked: Date.now(), update: { version: '99.0.0', url } } }), 'https://github.com/arara-ide/arara-browser/releases/download/v99.0.0/arara-browser-99.0.0.zip');
+  await page.locator('#update').waitFor();
+  await page.locator('#update').focus();
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  assert.notEqual(await page.locator('#connect').evaluate(element => getComputedStyle(element).outlineStyle), 'none');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'update');
+  assert.notEqual(await page.locator('#update').evaluate(element => getComputedStyle(element).outlineStyle), 'none');
 
   const cursor = await context.newPage();
   await cursor.emulateMedia({ reducedMotion: 'reduce' });
@@ -193,7 +181,7 @@ try {
     assert.equal(await cursor.locator('arara-cursor').count(), Number(active));
     assert.equal(await cursor.evaluate(() => window.document.activeElement.id), 'fixture-control');
   }
-  console.log(`Manifest V3, service worker, popup connection and updates, keyboard, reflow at 320/390 px, three catalogs, contrast modes and cursor live region: PASS (Chromium ${context.browser().version()})`);
+  console.log(`Manifest V3, service worker, automatic hub connection without code (searching, connected, Arara Code windows, heartbeat, reconnect), updates, keyboard, reflow at 320/390 px, three catalogs, contrast modes and cursor live region: PASS (Chromium ${context.browser().version()})`);
 } finally {
   try { await context.close(); }
   finally {
