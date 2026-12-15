@@ -170,7 +170,7 @@ try {
   const cursorTab = await worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, fixtureUrl);
   const renderCursor = active => worker.evaluate(async ({ tabId, active }) => {
     const [result] = await chrome.scripting.executeScript({ target: { tabId }, args: [active], func: active => {
-      globalThis.AraraCursor.render({ active, label: chrome.i18n.getMessage('agentWorking') });
+      globalThis.AraraCursor.render({ active });
       return chrome.i18n.getMessage(active ? 'agentWorking' : 'agentFinished');
     } });
     return result.result;
@@ -178,7 +178,7 @@ try {
   for (const active of [true, false]) {
     const announcement = await renderCursor(active);
     await expectAnnouncement(accessibility, announcement);
-    assert.equal(await cursor.locator('arara-cursor').count(), Number(active));
+    await cursor.locator('arara-cursor').waitFor({ state: active ? 'attached' : 'detached' });
     assert.equal(await cursor.evaluate(() => window.document.activeElement.id), 'fixture-control');
   }
   console.log(`Manifest V3, service worker, automatic hub connection without code (searching, connected, Arara Code windows, heartbeat, reconnect), updates, keyboard, reflow at 320/390 px, three catalogs, contrast modes and cursor live region: PASS (Chromium ${context.browser().version()})`);

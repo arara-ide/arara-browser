@@ -45,19 +45,34 @@ try {
         if (result.error) throw new Error(action + ': ' + result.error);
         return result.text;
       };
+      const selectedFrom = pages => Number(/^\\* pageId=(\\d+)/m.exec(pages)?.[1]);
       try {
         const saved = await chrome.storage.local.get('testTab');
         if (saved.testTab) {
+          const [state] = await chrome.scripting.executeScript({ target: { tabId: saved.testTab }, func: () => ({ value: document.querySelector('#name').value, clicks: document.querySelector('#go').dataset.clicks }) });
+          check(state.result.value === 'Firefox' && state.result.clicks === '1', 'work tab form survives extension reload');
           await run('select_page', { pageId: saved.testTab });
           check((await run('take_snapshot')).includes('Firefox agent fixture'), 'snapshot after extension reload');
-          const [state] = await chrome.scripting.executeScript({ target: { tabId: saved.testTab }, func: () => ({ value: document.querySelector('#name').value, clicks: document.querySelector('#go').dataset.clicks, cursors: document.querySelectorAll('arara-cursor').length }) });
-          check(state.result.value === 'Firefox' && state.result.clicks === '1' && state.result.cursors === 1, 'form and single cursor survive reload');
+          const fresh = selectedFrom(await run('list_pages'));
+          const [overlay] = await chrome.scripting.executeScript({ target: { tabId: fresh }, func: () => document.querySelectorAll('arara-cursor').length });
+          check(overlay.result === 1, 'exactly one cursor after reinjection');
           await report({ ok: true });
           return;
         }
-        const tab = await chrome.tabs.create({ url: ${JSON.stringify(url)} });
-        await run('select_page', { pageId: tab.id });
-        await AraraTabs.navigate({ type: 'reload' });
+        const personal = await chrome.tabs.create({ url: ${JSON.stringify(url)} });
+        const id = selectedFrom(await run('new_page', { url: ${JSON.stringify(url)} }));
+        check((await chrome.tabs.get(id)).windowId === personal.windowId, 'new tab opens alongside the personal tab');
+        const [draft] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
+          document.querySelector('#name').value = 'Unsaved draft';
+          return performance.timeOrigin;
+        } });
+        await run('take_snapshot');
+        const tab = await chrome.tabs.get(id);
+        check(tab.windowId !== personal.windowId, 'first action moves the tab to a separate window');
+        check((await chrome.tabs.get(personal.id)).active, 'personal tab stays active in its window');
+        const [moved] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => ({ origin: performance.timeOrigin, value: document.querySelector('#name').value }) });
+        check(moved.result.origin === draft.result && moved.result.value === 'Unsaved draft', 'moving the original tab preserves the loaded page and unsaved draft');
+        await run('navigate_page', { type: 'reload' });
         const send = chrome.tabs.sendMessage.bind(chrome.tabs);
         chrome.tabs.sendMessage = (id, message, ...rest) => message.type === 'agentRun' ? Promise.reject(new Error('No content message reply')) : send(id, message, ...rest);
         const snapshot = await run('take_snapshot');
@@ -70,6 +85,8 @@ try {
         await run('click', { uid: button });
         check((await run('read', { selector: '#go' })).includes('Clicked'), 'read after click');
         await run('press_key', { key: 'Escape' });
+        const [personalState] = await chrome.scripting.executeScript({ target: { tabId: personal.id }, func: () => ({ value: document.querySelector('#name').value, cursors: document.querySelectorAll('arara-cursor').length }) });
+        check(personalState.result.value === '' && personalState.result.cursors === 0, 'personal tab receives no input or overlay');
         await chrome.storage.local.set({ testTab: tab.id });
         chrome.runtime.reload();
       } catch (error) { await report({ error: String(error.message || error) + '\\n' + String(error.stack || '') }); }
@@ -87,7 +104,7 @@ try {
   child.on('exit', code => { if (code) fail(new Error(`Firefox runner exited ${code}: ${output}`)); });
   timer = setTimeout(() => fail(new Error(`Firefox test timed out: ${output}`)), 60000);
   assert.deepEqual(await completion, { ok: true });
-  console.log('Firefox packaged agent: strict CSP, missing content scripts, unavailable message replies, snapshot, fill, one click, read, key, reload and one cursor: PASS');
+  console.log('Firefox packaged agent: separate work window, personal tab preserved, strict CSP, missing content scripts, unavailable message replies, snapshot, fill, one click, read, key, reload and one cursor: PASS');
 } finally {
   clearTimeout(timer);
   if (child?.pid) {

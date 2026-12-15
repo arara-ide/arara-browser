@@ -7,7 +7,7 @@ const HELLO = { app: 'arara-code', protocol: 'arara-browser-hub/1' };
 
 type Hub = { port: number; hello?: unknown; polls?: Array<Record<string, unknown>>; fail?: boolean; ides?: number };
 
-async function fixture(options: { hubs?: Hub[]; update?: { version: string; url: string }; firefox?: boolean; brands?: string[]; inFlight?: string[]; hold?: boolean } = {}) {
+async function fixture(options: { hubs?: Hub[]; update?: { version: string; url: string }; firefox?: boolean; brands?: string[]; inFlight?: string[]; hold?: boolean; controlling?: boolean } = {}) {
   const session = new Map<string, unknown>(options.inFlight ? [['inFlight', options.inFlight]] : []);
   const local = new Map<string, unknown>([['worker', 'worker-1'], ['connection', { port: 12345, token: 'old-token' }]]);
   const store = (values: Map<string, unknown>) => ({
@@ -30,6 +30,7 @@ async function fixture(options: { hubs?: Hub[]; update?: { version: string; url:
       if (!next) await new Promise(resolve => setTimeout(resolve, 20));
       return Response.json(next ?? { commands: [], ides: hub.ides ?? 1 });
     }
+    if (pathname === '/browser/reveal') return Response.json({ ok: true });
     if (pathname === '/browser/result') { results.push({ port: Number(port), body }); return Response.json({}); }
     return new Response('', { status: 404 });
   });
@@ -54,13 +55,37 @@ async function fixture(options: { hubs?: Hub[]; update?: { version: string; url:
   const AraraUpdates = { freshness: async () => options.update ?? null };
   const browser = options.firefox ? { runtime: { getBrowserInfo: vi.fn() } } : undefined;
   const navigator = { userAgentData: { brands: (options.brands ?? ['Google Chrome', 'Chromium']).map(brand => ({ brand, version: '130' })) } };
-  runInNewContext(source, { chrome, browser, navigator, fetch: request, crypto: webcrypto, AbortSignal, AraraUpdates, AraraAgent, setTimeout, clearTimeout, setInterval: () => 0, URL, Response });
+  const isControlling = (id: number) => id === 7 && options.controlling === true;
+  const AraraTabs = { isControlling, canReveal: (id: number, reveal: string) => isControlling(id) && reveal === 'current', setCursor: vi.fn() };
+  runInNewContext(source, { chrome, browser, navigator, fetch: request, crypto: webcrypto, AbortSignal, AraraUpdates, AraraAgent, AraraTabs, setTimeout, clearTimeout, setInterval: () => 0, URL, Response });
   const popup = (message: unknown) => new Promise<any>(resolve => listener(message, {}, resolve));
-  const fromTab = (message: unknown) => new Promise<any>(resolve => listener(message, { tab: { id: 7 }, url: 'https://example.com/' }, resolve));
+  const fromTab = (message: unknown, frameId = 0, tabId = 7) => new Promise<any>(resolve => listener(message, { tab: { id: tabId }, frameId, url: 'https://example.com/' }, resolve));
   return { chrome, request, session, local, results, polls, handled, AraraAgent, popup, fromTab, alarm: (name: string) => alarm({ name }), finishFirefox: () => finishFirefox?.() };
 }
 
 describe('automatic connection to Arara Code', () => {
+  it('runs background delays only for a tab under control', async () => {
+    const inactive = await fixture();
+    const active = await fixture({ controlling: true });
+    expect(await inactive.fromTab({ type: 'agentDelay', ms: 1 })).toEqual({ ok: false });
+    expect(await active.popup({ type: 'agentDelay', ms: 1 })).toEqual({ ok: false });
+    expect(await active.fromTab({ type: 'agentDelay', ms: 1 })).toEqual({ ok: true });
+  });
+
+  it('forwards only the current notice from the controlled top-level tab', async () => {
+    const f = await fixture({ controlling: true });
+    await vi.waitFor(() => expect(f.session.get('connectionStatus')).toMatchObject({ ok: true }));
+    const message = { type: 'agentReveal', id: 'current' };
+    expect(await f.popup(message)).toEqual({ ok: false });
+    expect(await f.fromTab(message, 1)).toEqual({ ok: false });
+    expect(await f.fromTab(message, 0, 8)).toEqual({ ok: false });
+    expect(await f.fromTab({ ...message, id: 'old' })).toEqual({ ok: false });
+    expect(await f.fromTab(message)).toEqual({ ok: true });
+    const requests = f.request.mock.calls.filter(([url]) => String(url).endsWith('/browser/reveal'));
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(String(requests[0][1]?.body))).toEqual({ worker: 'worker-1', id: 'current' });
+  });
+
   it('finds the hub without a code, checks that the port is really Arara Code and keeps polling', async () => {
     const f = await fixture({ hubs: [{ port: 47317, hello: { app: 'other-app' } }, { port: 47318 }, { port: 47319, hello: HELLO }] });
     await vi.waitFor(() => expect(f.session.get('connectionStatus')).toMatchObject({ ok: true, ides: 1 }));

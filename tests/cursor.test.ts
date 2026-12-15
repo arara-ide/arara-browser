@@ -30,13 +30,15 @@ describe('AI cursor realism', () => {
     const classes = { add: vi.fn(), remove: vi.fn() };
     const roots = new Map<string, { innerHTML: string }>();
     const pointer = { style: {}, classList: classes };
-    const badge = { style: {}, textContent: '' };
+    const badge = { style: {} };
+    const button = { disabled: true, title: '', addEventListener: vi.fn() };
+    const label = { textContent: '' };
     const live = { set textContent(text: string) { announcements.push(text); } };
     const createElement = (name: string) => ({
       isConnected: false, style: {},
       remove() { this.isConnected = false; },
       attachShadow() {
-        const shadow = { innerHTML: '', getElementById: (id: string) => id === 'p' ? pointer : id === 'b' ? badge : live };
+        const shadow = { innerHTML: '', getElementById: (id: string) => ({ p: pointer, notice: badge, open: button, label, announcement: live })[id as 'p' | 'notice' | 'open' | 'label' | 'announcement'] };
         roots.set(name, shadow);
         return shadow;
       },
@@ -47,19 +49,36 @@ describe('AI cursor realism', () => {
         documentElement: { append: (...elements: ReturnType<typeof createElement>[]) => elements.forEach(element => { element.isConnected = true; }) },
       },
       chrome: { i18n: { getMessage: (key: string) => key }, runtime: { id: 'extension' } },
+      innerWidth: 800, innerHeight: 600,
       getComputedStyle: () => ({ zoom: '1' }),
       matchMedia: () => ({ matches: true }),
       cancelAnimationFrame: vi.fn(), setTimeout, clearTimeout,
     }) as any;
-    AraraCursor.render({ active: true, label: 'Working' });
-    AraraCursor.render({ active: true, label: 'Working' });
+    const logo = readFileSync('extension/arara.svg', 'utf8');
+    AraraCursor.render({ active: true, logo });
+    AraraCursor.render({ active: true });
     await vi.advanceTimersByTimeAsync(100);
     expect(announcements).toEqual(['agentWorking']);
     expect(roots.get('arara-cursor-status')?.innerHTML).toContain('aria-live="polite"');
+    const overlay = roots.get('arara-cursor')?.innerHTML;
+    expect(overlay).toContain('padding:12px 16px 9px 12px');
+    expect(overlay).toContain('border-radius:0 10px 0 0');
+    expect(overlay).toContain('background:rgb(0 0 0 / .8)');
+    expect(overlay).not.toContain('::before');
+    const ids = [...(overlay ?? '').matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(overlay).toContain(`<span id="logo" aria-hidden="true">${logo}</span><span id="label">`);
+    expect(label.textContent).toBe('agentWorking');
+    expect(AraraCursor.position).toEqual({ x: 776, y: 576 });
     const pressed = AraraCursor.press();
     expect(classes.add).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(150);
     await pressed;
+    await AraraCursor.moveTo(100, 120);
+    expect(AraraCursor.position).toEqual({ x: 100, y: 120 });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(AraraCursor.position).toEqual({ x: 776, y: 576 });
+    await AraraCursor.moveTo(100, 120);
     AraraCursor.render({ active: false });
     AraraCursor.render({ active: false });
     await vi.advanceTimersByTimeAsync(100);
@@ -86,12 +105,11 @@ describe('AI cursor realism', () => {
     expect(events.indexOf('input A')).toBeGreaterThan(events.indexOf(`wait ${AraraInput.FOCUS_BEFORE_TYPING_MS}`));
     expect(field.value).toBe('Ab');
   });
-  it('drifts in 70% of the cases, after 2 to 5 seconds', () => {
+  it('does not draw the pointer when there is no active control session', async () => {
     const { AraraCursor } = load('cursor.js', { document: { querySelectorAll: () => [] } }) as any;
-    expect(AraraCursor.driftDelay(() => 0.69)).toBe(2000 + 0.69 * 3000);
-    expect(AraraCursor.driftDelay(() => 0.7)).toBeNull();
-    const delays = [0, 0.999].map(value => { const values = [0, value]; return AraraCursor.driftDelay(() => values.shift()!); });
-    expect(delays).toEqual([2000, 2000 + 0.999 * 3000]);
+    await AraraCursor.moveTo(15, 20);
+    await AraraCursor.press();
+    expect(AraraCursor.visible).toBe(false);
   });
   it('rejects a field removed during the focus delay before clearing or typing', async () => {
     const field = { tagName: 'INPUT', type: 'text', isConnected: true, focus: vi.fn() };
@@ -108,27 +126,26 @@ describe('AI cursor realism', () => {
     const element = { isConnected: true, getBoundingClientRect: () => box, querySelectorAll: () => [] };
     const others: Record<string, { isConnected: boolean; getBoundingClientRect: () => typeof box }> = {};
     const moves: [number, number][] = [], events: string[] = [];
-    const cursor = { driftDelay: () => 3000, visible: true, position: { x: 0, y: 0 }, moveTo: vi.fn(async (x: number, y: number) => { moves.push([x, y]); events.push(`move ${x},${y}`); cursor.position = { x, y }; }), chase: vi.fn(async (_aim: unknown, until: Promise<void>) => until), press: vi.fn(async () => { events.push('press'); }), owns: () => false };
-    let n = 0;
+    const cursor = { position: { x: 0, y: 0 }, moveTo: vi.fn(async (x: number, y: number) => { moves.push([x, y]); events.push(`move ${x},${y}`); cursor.position = { x, y }; }), chase: vi.fn(async (_aim: unknown, until: Promise<void>) => until), press: vi.fn(async () => { events.push('press'); }), owns: () => false };
     const scope = load('agent.js', {
       document: { addEventListener() {} },
       chrome: { runtime: { id: 'x', sendMessage: vi.fn(async () => undefined), onMessage: { addListener: (fn: typeof listener) => { listener = fn; } } } },
       AraraCursor: cursor,
-      AraraDom: { find: (args: { uid?: string }) => { if (args.uid === 'gone') throw new Error('Element gone is gone. Call take_snapshot again.'); return (args.uid && others[args.uid]) || element; }, snapshot: () => '', read: () => 'text', describe: () => 'button', aimAt: (target: unknown) => () => target === element ? { x: 10, y: 10 } : { x: 200 + Object.values(others).indexOf(target as never), y: 50 }, reveal: () => scroll ? { moving: true, settled: scroll.settled } : { moving: false, settled: Promise.resolve() }, settle: async () => {}, pointIn: () => ({ x: 50 + ++n, y: 15 }) },
+      AraraDom: { find: (args: { uid?: string }) => { if (args.uid === 'gone') throw new Error('Element gone is gone. Call take_snapshot again.'); return (args.uid && others[args.uid]) || element; }, snapshot: () => '', read: () => 'text', describe: () => 'button', aimAt: (target: unknown) => () => target === element ? { x: 10, y: 10 } : { x: 200 + Object.values(others).indexOf(target as never), y: 50 }, reveal: () => scroll ? { moving: true, settled: scroll.settled } : { moving: false, settled: Promise.resolve() }, settle: async () => {} },
       AraraInput: { delay: async () => {}, click: (target: unknown) => { events.push(`click ${target === element ? 'main' : Object.keys(others).find(key => others[key] === target)}`); }, hover() {}, key() {}, fill: async () => {}, type: async () => {}, typingStep: () => 1 },
       location: { href: 'https://example.test/' }, setTimeout, clearTimeout, performance: { now: () => Date.now() },
     });
     const run = (action: string, args: Record<string, unknown> = { uid: 'u1' }) => new Promise(resolve => listener({ type: 'agentRun', action, args }, {}, resolve));
     return { scope, cursor, moves, events, run, box, others };
   }
-  it('moves to another random point of the same element when nothing else needs the cursor', async () => {
+  it('leaves parking to the cursor after hovering', async () => {
     const f = agent();
     const done = f.run('hover');
     await vi.advanceTimersByTimeAsync(400);
     await done;
     expect(f.moves).toEqual([[10, 10]]);
     await vi.advanceTimersByTimeAsync(3000);
-    expect(f.moves).toEqual([[10, 10], [51, 15]]);
+    expect(f.moves).toEqual([[10, 10]]);
   });
   it('scrolls smoothly first, lets the cursor follow and answers only after the scroll and the final move', async () => {
     let finish!: () => void;
@@ -148,7 +165,7 @@ describe('AI cursor realism', () => {
     expect(answered).toBe(true);
     expect(await done).toMatchObject({ text: expect.stringContaining('click done') });
   });
-  it('skips the drift when another action took the cursor first or the cursor is gone', async () => {
+  it('does not add element movements when a key press follows hovering', async () => {
     const f = agent();
     const first = f.run('hover');
     await vi.advanceTimersByTimeAsync(400); await first;
@@ -158,7 +175,6 @@ describe('AI cursor realism', () => {
     expect(f.moves).toEqual([[10, 10]]);
     const third = f.run('hover');
     await vi.advanceTimersByTimeAsync(400); await third;
-    f.cursor.visible = false;
     await vi.advanceTimersByTimeAsync(3000);
     expect(f.moves).toEqual([[10, 10], [10, 10]]);
   });
@@ -170,15 +186,15 @@ describe('AI cursor realism', () => {
     expect(await done).toMatchObject({ text: expect.stringContaining('Clicked 3 elements, one by one.') });
     expect(f.events).toEqual(['move 10,10', 'press', 'click main', 'move 200,50', 'press', 'click u2', 'move 201,50', 'press', 'click u3']);
   });
-  it('starts the drift only after the last click and only on the last element', async () => {
+  it('only approaches the requested elements in a click batch', async () => {
     const f = agent();
     f.others.u2 = { isConnected: true, getBoundingClientRect: () => ({ left: 190, top: 40, width: 40, height: 20 }) };
     const done = f.run('click', { uids: ['u1', 'u2'] });
     await vi.advanceTimersByTimeAsync(1000); await done;
     await vi.advanceTimersByTimeAsync(3000);
-    expect(f.moves).toEqual([[10, 10], [200, 50], [51, 15]]);
+    expect(f.moves).toEqual([[10, 10], [200, 50]]);
   });
-  it('skips the drift when the element moved away from the cursor', async () => {
+  it('does not move back to a clicked element after it moves away', async () => {
     const f = agent();
     const done = f.run('click');
     await vi.advanceTimersByTimeAsync(400); await done;
@@ -226,26 +242,62 @@ describe('AI cursor realism', () => {
 });
 
 it('advances a visible native overlay with an external clock while WebKit reports its document hidden', async () => {
+  vi.useFakeTimers();
   let now = 0;
   const frame = vi.fn();
   const pointer = { style: {}, classList: { add() {}, remove() {} } };
-  const badge = { style: {}, textContent: '' };
-  const host = { isConnected: false, style: {}, attachShadow: () => ({ innerHTML: '', getElementById: (id: string) => id === 'p' ? pointer : badge }), remove() { this.isConnected = false; } };
+  const host = { isConnected: false, style: {}, attachShadow: () => ({ innerHTML: '', getElementById: (id: string) => id === 'p' ? pointer : null }), remove() { this.isConnected = false; } };
   const document = { hidden: true, querySelectorAll: () => [], createElement: () => host, documentElement: { append: () => { host.isConnected = true; } } };
-  const { AraraCursor: cursor } = load('cursor.js', { document, getComputedStyle: () => ({ zoom: '1' }), performance: { now: () => now }, requestAnimationFrame: frame, cancelAnimationFrame() {}, matchMedia: () => ({ matches: false }) }) as any;
+  const { AraraCursor: cursor } = load('cursor.js', { document, chrome: {}, innerWidth: 800, innerHeight: 600, setTimeout, clearTimeout, getComputedStyle: () => ({ zoom: '1' }), performance: { now: () => now }, requestAnimationFrame: frame, cancelAnimationFrame() {}, matchMedia: () => ({ matches: false }) }) as any;
   cursor.render({ active: true, externalClock: true });
   const moving = cursor.moveTo(700, 400);
   expect(cursor.position).toEqual({ x: 48, y: 48 });
-  now = 250; cursor.tick();
-  expect(cursor.position.x).toBeGreaterThan(48); expect(cursor.position.x).toBeLessThan(700);
+  now = 90; cursor.tick();
+  expect(cursor.position).not.toEqual({ x: 48, y: 48 });
+  expect(cursor.position).not.toEqual({ x: 700, y: 400 });
   expect(frame).not.toHaveBeenCalled();
   now = 1000; cursor.tick(); await moving;
   expect(cursor.position).toEqual({ x: 700, y: 400 });
+  await vi.advanceTimersByTimeAsync(2000);
+  now = 3000; cursor.tick();
+  expect(cursor.position).toEqual({ x: 700, y: 400 });
   const stopped = cursor.moveTo(10, 20);
   cursor.render({ active: false }); await stopped;
-  now = 2000; cursor.tick();
+  now = 4000; cursor.tick();
   expect(cursor.position).toEqual({ x: 700, y: 400 });
   cursor.render({ active: true });
   await cursor.moveTo(10, 20);
   expect(cursor.position).toEqual({ x: 10, y: 20 });
+});
+
+it('finishes an in-progress cursor movement when Chrome hides the window and stops delivering frames', async () => {
+  vi.useFakeTimers();
+  const frame = vi.fn(() => 1);
+  const stopFrame = vi.fn();
+  const listeners = new Map<string, () => void>();
+  const pointer = { style: {} };
+  const badge = { style: {}, animate: vi.fn(() => ({ cancel: vi.fn() })) };
+  const button = { addEventListener: vi.fn() };
+  const host = { isConnected: false, style: {}, attachShadow: () => ({ innerHTML: '', getElementById: (id: string) => ({ p: pointer, notice: badge, open: button, label: { textContent: '' } })[id as 'p' | 'notice' | 'open' | 'label'] }) };
+  const document = {
+    hidden: false, querySelectorAll: () => [], createElement: () => host,
+    documentElement: { append: () => { host.isConnected = true; } },
+    addEventListener: (name: string, handler: () => void) => listeners.set(name, handler),
+    removeEventListener: (name: string) => listeners.delete(name),
+  };
+  const { AraraCursor: cursor } = load('cursor.js', {
+    document, chrome: {}, innerWidth: 800, innerHeight: 600, setTimeout, clearTimeout, performance,
+    requestAnimationFrame: frame, cancelAnimationFrame: stopFrame, getComputedStyle: () => ({ zoom: '1' }),
+  }) as any;
+  cursor.render({ active: true });
+  let finished = false;
+  const moved = cursor.moveTo(200, 240).then(() => { finished = true; });
+  expect(frame).toHaveBeenCalledOnce();
+  document.hidden = true;
+  listeners.get('visibilitychange')?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(finished).toBe(true);
+  expect(cursor.position).toEqual({ x: 200, y: 240 });
+  expect(listeners.has('visibilitychange')).toBe(false);
+  await moved;
 });

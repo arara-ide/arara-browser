@@ -20,35 +20,64 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
     { id: 3, windowId: 9, active: false, status: 'complete', url: 'chrome://settings/', title: 'Settings' },
     ...extraTabs,
   ];
+  let nextTab = Math.max(...tabs.map(tab => tab.id)) + 1, nextWindow = 10;
+  const session = new Map<string, unknown>();
+  const create = (url: string, windowId: number, active: boolean) => {
+    const tab = { id: nextTab++, windowId, active, status: 'complete', url, title: tabs.find(tab => tab.url === url)?.title ?? 'New' };
+    tabs.push(tab);
+    return tab;
+  };
   const sendMessage = vi.fn(async (_id: number, message: { type: string }) => message.type === 'agentRun' ? { text: 'clicked' } : undefined);
   const chrome = {
+    runtime: { getURL: (path: string) => `chrome-extension://test/${path}` },
     tabs: {
-      query: vi.fn(async (filter: { active?: boolean }) => filter.active ? tabs.filter(t => t.active) : tabs),
-      get: vi.fn(async (id: number) => tabs.find(t => t.id === id) ?? Promise.reject(new Error('gone'))),
+      query: vi.fn(async (filter: { active?: boolean; windowId?: number }) => tabs.filter(tab => (filter.active === undefined || tab.active === filter.active) && (filter.windowId === undefined || tab.windowId === filter.windowId))),
+      get: vi.fn(async (id: number) => { const tab = tabs.find(t => t.id === id); if (!tab) throw new Error('gone'); return { ...tab }; }),
       update: vi.fn(async (id: number, change: { url?: string }) => Object.assign(tabs.find(t => t.id === id)!, change)),
-      create: vi.fn(async ({ url }: { url: string }) => { const tab = { id: 4, windowId: 9, active: true, status: 'complete', url, title: 'New' }; tabs.push(tab); return tab; }),
+      create: vi.fn(async ({ url, active }: { url: string; active: boolean }) => create(url, 9, active)),
       remove: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
       captureVisibleTab: vi.fn(async () => 'data:image/png;base64,AAAA'), sendMessage,
       onUpdated: { addListener: vi.fn(), removeListener: vi.fn() }, onRemoved: { addListener: vi.fn() }, onActivated: { addListener: vi.fn() },
     },
-    windows: { update: vi.fn(async () => {}) },
+    windows: {
+      create: vi.fn(async ({ tabId, url }: { tabId?: number; url?: string; focused: boolean; incognito: boolean }) => {
+        const id = nextWindow++;
+        const tab = tabId === undefined ? create(url!, id, true) : Object.assign(tabs.find(tab => tab.id === tabId)!, { windowId: id, active: true });
+        return { id, tabs: [tab] };
+      }),
+      update: vi.fn(async () => {}),
+    },
     cookies: { getAll: vi.fn(async (_details: { url?: string; domain?: string }) => [] as Array<Record<string, unknown>>) },
-    storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, session: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) } },
+    storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, session: {
+      get: vi.fn(async (key: string) => ({ [key]: session.get(key) })),
+      set: vi.fn(async (values: Record<string, unknown>) => { for (const [key, value] of Object.entries(values)) session.set(key, value); }),
+      remove: vi.fn(async (key: string) => { session.delete(key); }),
+    } },
     scripting: { executeScript: vi.fn(async (request: { world?: string; target?: { tabId: number }; func?: () => unknown }) => [{ result: request.world === 'MAIN' ? { value: '42' } : { text: 'clicked' } }]) },
   };
-  const scope: Record<string, unknown> = { chrome, URL, setTimeout, clearTimeout };
-  scope.globalThis = scope;
-  for (const file of ['agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
-  return { agent: scope.AraraAgent as { execute(c: unknown): Promise<any>; handle(command: unknown, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string): Promise<void>; busy: boolean; HANDLERS: Record<string, unknown> }, chrome, sendMessage };
+  const fetch = vi.fn(async () => ({ text: async () => readFileSync('extension/arara.svg', 'utf8') }));
+  const scope: Record<string, unknown> = { chrome, URL, fetch, setTimeout, clearTimeout };
+  const load = () => {
+    delete scope.AraraTabs;
+    delete scope.AraraAgent;
+    scope.globalThis = scope;
+    for (const file of ['agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
+    return scope.AraraAgent as { execute(c: unknown): Promise<any>; handle(command: unknown, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string): Promise<void>; busy: boolean; HANDLERS: Record<string, unknown> };
+  };
+  return { agent: load(), restart: load, chrome, sendMessage };
 }
 
 describe('agent in the user browser', () => {
-  it('runs page actions in the selected tab and shows the cursor in every web tab', async () => {
+  it('moves a personal tab by ID and sends the cursor only to that tab', async () => {
     const f = fixture();
     expect(await f.agent.execute({ action: 'click', args: { uid: 'u1' } })).toEqual({ text: 'clicked' });
     expect(f.chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 1, frameIds: [0] }, world: 'ISOLATED', args: ['click', { uid: 'u1' }] }));
-    const states = f.sendMessage.mock.calls.filter(([, m]) => (m as { type: string }).type === 'agentCursorState');
-    expect(states.map(([id, m]) => [id, (m as { state: { here: boolean } }).state.here])).toEqual([[1, true], [2, false]]);
+    expect(f.chrome.windows.create).toHaveBeenCalledWith({ focused: false, incognito: false, tabId: 1 });
+    expect(await f.chrome.tabs.get(1)).toMatchObject({ windowId: 10, active: true });
+    expect(f.chrome.tabs.create).not.toHaveBeenCalled();
+    expect(f.chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(f.chrome.tabs.reload).not.toHaveBeenCalled();
+    expect(f.sendMessage.mock.calls).toEqual([[1, { type: 'agentCursorState', state: { active: true, zoom: 1, logo: readFileSync('extension/arara.svg', 'utf8') } }]]);
   });
   it('executes page actions without depending on a content message reply', async () => {
     const f = fixture();
@@ -88,7 +117,7 @@ describe('agent in the user browser', () => {
     expect((await f.agent.execute({ action: 'take_screenshot' })).images).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
     expect(await f.agent.execute({ action: 'evaluate_script', args: { function: '() => 42' } })).toEqual({ text: '42' });
     await f.agent.execute({ action: 'set_device', args: { device: 'mobile' } });
-    expect(f.chrome.windows.update).toHaveBeenCalledWith(9, { width: 375, height: 667, state: 'normal' });
+    expect(f.chrome.windows.update).toHaveBeenCalledWith(11, { width: 375, height: 667, state: 'normal' });
     expect((await f.agent.execute({ action: 'new_page', args: { url: 'https://new.test/' } })).text).toContain('* pageId=4');
     expect((await f.agent.execute({ action: 'nope' })).error).toMatch(/Unknown action/);
   });
@@ -96,6 +125,42 @@ describe('agent in the user browser', () => {
     const f = fixture();
     await f.agent.execute({ action: 'select_page', args: { pageId: 3 } });
     expect((await f.agent.execute({ action: 'read' })).error).toMatch(/does not allow extensions/);
+  });
+  it('moves a newly opened tab by ID on first interaction and reuses it after a worker restart', async () => {
+    const f = fixture();
+    await f.agent.execute({ action: 'new_page', args: { url: 'https://new.test/' } });
+    expect(f.chrome.tabs.create).toHaveBeenCalledWith({ url: 'https://new.test/', active: false });
+    expect(f.chrome.windows.create).not.toHaveBeenCalled();
+    expect(f.sendMessage).not.toHaveBeenCalled();
+    await f.restart().execute({ action: 'take_snapshot' });
+    expect(f.chrome.windows.create).toHaveBeenCalledExactlyOnceWith({ tabId: 4, focused: false, incognito: false });
+    await f.restart().execute({ action: 'click', args: { uid: 'u1' } });
+    expect(f.chrome.windows.create).toHaveBeenCalledOnce();
+    expect(f.chrome.scripting.executeScript.mock.calls.map(([request]) => request.target?.tabId)).toEqual([4, 4]);
+  });
+  it('keeps selection passive and continues in the same tab when the browser refuses to move it', async () => {
+    const f = fixture();
+    await f.agent.execute({ action: 'select_page', args: { pageId: 2 } });
+    expect(f.chrome.tabs.update).not.toHaveBeenCalled();
+    expect(f.chrome.windows.update).not.toHaveBeenCalled();
+    expect((await f.agent.execute({ action: 'close_page' })).error).toMatch(/tabs opened by the agent/);
+    expect(f.chrome.tabs.remove).not.toHaveBeenCalled();
+    f.chrome.windows.create.mockRejectedValueOnce(new Error('Window unavailable'));
+    expect(await f.agent.execute({ action: 'click' })).toEqual({ text: 'clicked' });
+    expect(await f.chrome.tabs.get(2)).toMatchObject({ windowId: 9 });
+    expect(f.chrome.tabs.create).not.toHaveBeenCalled();
+    expect(f.chrome.scripting.executeScript.mock.calls[0][0].target?.tabId).toBe(2);
+  });
+  it('keeps the last tab in its window and never gives the agent ownership of a moved personal tab', async () => {
+    const f = fixture([{ id: 7, windowId: 12, active: true, status: 'complete', url: 'https://single.test/', title: 'Single' }]);
+    await f.agent.execute({ action: 'select_page', args: { pageId: 7 } });
+    expect(await f.agent.execute({ action: 'click' })).toEqual({ text: 'clicked' });
+    expect(f.chrome.windows.create).not.toHaveBeenCalled();
+    await f.agent.execute({ action: 'select_page', args: { pageId: 1 } });
+    await f.agent.execute({ action: 'read' });
+    expect(f.chrome.windows.create).toHaveBeenCalledWith(expect.objectContaining({ tabId: 1 }));
+    expect((await f.agent.execute({ action: 'close_page' })).error).toMatch(/tabs opened by the agent/);
+    expect(f.chrome.tabs.remove).not.toHaveBeenCalled();
   });
   it('reports each command result once and tracks running work', async () => {
     const f = fixture();
@@ -123,11 +188,11 @@ describe('agent in the user browser', () => {
     ]);
     expect([mine, theirs]).toEqual([{ text: 'clicked' }, { text: 'clicked' }]);
     const targets = f.chrome.scripting.executeScript.mock.calls.map(([request]) => [request.target?.tabId, (request as { args?: unknown[] }).args?.[1]]);
-    expect(targets).toEqual(expect.arrayContaining([[2, { uid: 'u1' }], [1, { uid: 'u2' }]]));
-    expect((await f.agent.execute({ client: 'claude:a', action: 'list_pages' })).text).toMatch(/^\* pageId=2 /m);
-    expect((await f.agent.execute({ client: 'codex:b', action: 'list_pages' })).text).toMatch(/^\* pageId=1 /m);
-    const cursorTabs = f.sendMessage.mock.calls.filter(([, m]) => (m as { type: string }).type === 'agentCursorState' && (m as { state: { here: boolean } }).state.here).map(([id]) => id);
-    expect(new Set(cursorTabs)).toEqual(new Set([1, 2]));
+    expect(targets).toContainEqual([expect.any(Number), { uid: 'u1' }]);
+    expect(targets).toContainEqual([expect.any(Number), { uid: 'u2' }]);
+    expect((await f.agent.execute({ client: 'claude:a', action: 'list_pages' })).text).toMatch(/^\* pageId=2 Other /m);
+    expect((await f.agent.execute({ client: 'codex:b', action: 'list_pages' })).text).toMatch(/^\* pageId=1 Example /m);
+    expect(new Set(f.sendMessage.mock.calls.map(([id]) => id))).toEqual(new Set([1, 2]));
   });
 });
 

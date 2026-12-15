@@ -17,8 +17,11 @@
   "sitesDenied": {
     "message": "Access to all sites was denied."
   },
+  "agentReveal": {
+    "message": "Open the conversation in Arara Code"
+  },
   "agentWorking": {
-    "message": "Arara AI is using this browser"
+    "message": "Arara is controlling this screen."
   },
   "outdatedRefusal": {
     "message": "Arara Browser is outdated (version $1, latest $2). Ask the user to update it in Arara Code: Settings › Arara Browser › Update."

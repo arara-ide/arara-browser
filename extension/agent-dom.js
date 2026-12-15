@@ -65,28 +65,39 @@
     return { x: Math.round(spread(left, right)), y: Math.round(spread(top, bottom)) };
   }
   const smooth = () => !document.hidden && globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches !== true;
-  const later = callback => (document.hidden ? setTimeout(callback, 16) : requestAnimationFrame(callback));
   function visibleEnough(box, view = { width: innerWidth, height: innerHeight }) {
     const width = Math.min(box.right, view.width) - Math.max(box.left, 0), height = Math.min(box.bottom, view.height) - Math.max(box.top, 0);
     return width >= Math.min(box.width, 24) && height >= Math.min(box.height, 24) && width > 0 && height > 0;
   }
-  function settle(key, { frames = 6, timeout = 2500 } = {}) {
+  function settle(key, { frames = 6, timeout = 2500, onHidden } = {}) {
+    if (document.hidden) return Promise.resolve();
     return new Promise(resolve => {
-      let last, same = 0;
+      let last, same = 0, frame;
       const start = performance.now();
+      const done = () => {
+        globalThis.cancelAnimationFrame?.(frame);
+        document.removeEventListener?.('visibilitychange', hidden);
+        resolve();
+      };
+      const hidden = () => {
+        if (!document.hidden) return;
+        try { onHidden?.(); } finally { done(); }
+      };
       const tick = () => {
         const now = key();
         same = now === last ? same + 1 : 0; last = now;
-        if (same >= frames || performance.now() - start > timeout) resolve(); else later(tick);
+        if (same >= frames || performance.now() - start > timeout) done(); else frame = requestAnimationFrame(tick);
       };
-      later(tick);
+      document.addEventListener?.('visibilitychange', hidden);
+      frame = requestAnimationFrame(tick);
     });
   }
   const boxKey = element => () => { const b = element.getBoundingClientRect(); return `${Math.round(b.left)},${Math.round(b.top)},${scrollX},${scrollY}`; };
   function reveal(element) {
     if (visibleEnough(element.getBoundingClientRect())) return { moving: false, settled: Promise.resolve() };
-    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth() ? 'smooth' : 'auto' });
-    return { moving: true, settled: settle(boxKey(element)) };
+    const reveal = behavior => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
+    reveal(smooth() ? 'smooth' : 'instant');
+    return { moving: true, settled: settle(boxKey(element), { onHidden: () => reveal('instant') }) };
   }
   function aimAt(element, random = Math.random) {
     const values = [random(), random()];

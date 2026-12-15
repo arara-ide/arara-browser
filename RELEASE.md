@@ -1,3 +1,25 @@
+# Arara Browser 0.4.5
+
+O aviso diz “Arara está controlando esta tela.” e tem mais espaço à direita.
+
+# Arara Browser 0.4.4
+
+O aviso tem canto superior direito arredondado, mais espaço acima do texto e fundo preto com 80% de opacidade.
+
+# Arara Browser 0.4.3
+
+O aviso usa fundo preto com 70% de opacidade e padding simétrico. A logo volta a mostrar o bico inteiro.
+
+# Arara Browser 0.4.2
+
+O aviso de controle entra e sai com uma animação curta. O fundo preto translúcido se dissolve acima e ao lado do aviso, com bordas retas e texto sem sombra. Com o Arara Code atualizado, clique no aviso ou use o teclado para voltar à conversa ativa que iniciou o controle.
+
+# Arara Browser 0.4.1
+
+Move a própria aba para uma janela de trabalho em segundo plano, preservando a página carregada e os rascunhos. Se a transferência falhar ou fechar a janela de origem, a IA continua na aba atual.
+
+A aba controlada mostra a logo à esquerda do aviso, sobre um degradê curto e arredondado no canto inferior esquerdo. O cursor repousa no canto inferior direito entre os movimentos. Preenchimento e rolagem continuam quando a janela fica oculta.
+
 # Arara Browser 0.4.0
 
 Conecta sozinho ao Arara Code, sem código: a extensão procura o Arara Code neste computador e confirma que é ele antes de conectar. Se uma janela fechar, a conexão passa para outra janela aberta.

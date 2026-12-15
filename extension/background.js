@@ -118,6 +118,7 @@ async function runPoll() {
     schedule(reply?.commands?.length || Date.now() - started >= 1000 ? 0 : 1000);
     return { ok: true };
   } catch {
+    if (hub) void globalThis.AraraTabs?.setCursor({ active: false });
     hub = undefined;
     await setStatus({ ok: false }).catch(() => {});
     schedule(RETRY_MS);
@@ -143,8 +144,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     }
     if (fromPopup && message.type === 'wake') { void poll().then(reply, () => reply({ ok: false })); return; }
     if (sender.tab && message.type === 'agentHello') { void Promise.resolve(globalThis.AraraTabs?.hello(sender.tab.id) ?? { active: false }).then(reply, () => reply({ active: false })); return; }
-    if (sender.tab && message.type === 'agentCursor') {
-      void globalThis.AraraTabs?.setCursor({ active: true, tabId: sender.tab.id, x: Number(message.x) || 0, y: Number(message.y) || 0, action: String(message.action ?? 'move'), label: chrome.i18n.getMessage('agentWorking') }).then(() => reply({ ok: true }));
+    if (message.type === 'agentReveal') {
+      if (!hub || sender.frameId !== 0 || !globalThis.AraraTabs?.canReveal(sender.tab?.id, message.id)) { reply({ ok: false }); return; }
+      void post('/browser/reveal', { id: message.id }).then(reply, () => reply({ ok: false }));
+      return;
+    }
+    if (sender.tab && message.type === 'agentDelay' && globalThis.AraraTabs?.isControlling(sender.tab.id)) {
+      setTimeout(() => reply({ ok: true }), Math.max(0, Math.min(1000, Number(message.ms) || 0)));
       return;
     }
     reply({ ok: false });
