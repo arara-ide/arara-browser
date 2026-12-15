@@ -17,8 +17,11 @@
   "sitesDenied": {
     "message": "Se rechazó el acceso a todos los sitios."
   },
+  "agentReveal": {
+    "message": "Abrir la conversación en Arara Code"
+  },
   "agentWorking": {
-    "message": "La IA de Arara está usando este navegador"
+    "message": "Arara está controlando esta pantalla."
   },
   "outdatedRefusal": {
     "message": "Arara Browser está desactualizado (versión $1, la más nueva es $2). Pide al usuario que lo actualice en Arara Code: Configuración › Arara Browser › Actualizar."

@@ -15,7 +15,7 @@ function fixture(reducedMotion = false) {
   const root = element(), body = element(), main = element(1000, 700, 4000, 'auto');
   root.tagName = 'HTML'; body.tagName = 'BODY'; body.parentElement = root; main.parentElement = body;
   const document = { scrollingElement: root, documentElement: root, body, activeElement: body, querySelectorAll: () => [root, body, main] };
-  const settle = vi.fn(async (key: () => string) => { key(); });
+  const settle = vi.fn(async (key: () => string, _options?: { onHidden: () => void }) => { key(); });
   class FakeEvent { constructor(public type: string, init: object) { Object.assign(this, init); } }
   const scope: any = { chrome: {}, document, window: { scrollBy: root.scrollBy.bind(root), scrollTo: root.scrollTo.bind(root) }, innerWidth: 1000, innerHeight: 700, getComputedStyle: (target: any) => target, AraraDom: { settle, smooth: () => !reducedMotion }, KeyboardEvent: FakeEvent };
   scope.globalThis = scope;
@@ -66,6 +66,13 @@ describe('page scrolling', () => {
     const key = f.settle.mock.calls[0][0];
     const before = key(); f.main.scrollLeft = 700;
     expect(key()).not.toBe(before);
+  });
+  it('finishes a scroll at its original destination if the page becomes hidden', async () => {
+    const f = fixture(); f.main.scrollTop = 120;
+    await f.input.scroll(null, { direction: 'down', amount: 650 });
+    f.main.scrollTop = 340;
+    f.settle.mock.calls[0][1]?.onHidden();
+    expect(f.main.scrollTo).toHaveBeenCalledWith({ top: 770, left: 0, behavior: 'instant' });
   });
   it('uses the focused panel for navigation keys', async () => {
     const f = fixture(), sidebar = f.element(200, 700, 5000, 'auto'), control = f.element();

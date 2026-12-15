@@ -14,7 +14,7 @@ const MANY = '<!doctype html><title>Many</title><button id="a" onclick="this.dat
 const NESTED = '<!doctype html><title>Nested</title><style>html,body{margin:0;height:100%;overflow:hidden}header{height:40px}main{height:calc(100vh - 40px);overflow:auto}section{height:100vh}section:nth-child(1){background:rgb(240,30,30)}section:nth-child(2){background:rgb(30,30,240)}section:nth-child(3){background:rgb(30,240,30)}</style><header>Fixed header</header><main tabindex="0"><section>First</section><section>Second</section><section>Third</section></main>';
 const site = createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(req.url.includes('nested') ? NESTED : req.url.includes('many') ? MANY : req.url.includes('late') ? LATE : req.url.includes('long') ? LONG : PAGE));
 const sitePort = await listen(site);
-const queue = [], results = new Map();
+const queue = [], results = new Map(), reveals = [];
 const ide = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
   const reply = value => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
@@ -25,6 +25,7 @@ const ide = createServer(async (req, res) => {
     if (!queue.length) await new Promise(resolve => setTimeout(resolve, 100));
     return reply({ commands: queue.splice(0), ides: 1 });
   }
+  if (req.url === '/browser/reveal') { reveals.push(body.id); return reply({ ok: true }); }
   if (req.url === '/browser/result') { results.get(body.id)?.(body.result); return reply({}); }
   res.writeHead(404).end();
 });
@@ -36,7 +37,7 @@ for (const [name, contents] of Object.entries(unzipSync(await readFile(`dist/ara
   await mkdir(dirname(join(extension, name)), { recursive: true });
   await writeFile(join(extension, name), contents);
 }
-const context = await chromium.launchPersistentContext(join(profile, 'user'), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`] });
+const context = await chromium.launchPersistentContext(join(profile, 'user'), { channel: 'chromium', headless: true, viewport: null, args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`] });
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const url = `http://127.0.0.1:${sitePort}/`;
@@ -45,29 +46,68 @@ try {
   await first.bringToFront();
   await worker.evaluate(port => chrome.storage.local.set({ hubPorts: [port] }), idePort);
   let sequence = 0;
-  const run = (action, args = {}) => new Promise((resolve, reject) => {
+  const run = (action, args = {}, reveal = false) => new Promise((resolve, reject) => {
     const id = `c${++sequence}`;
     const timer = setTimeout(() => { results.delete(id); reject(new Error(`Agent action timed out: ${action}`)); }, 15000);
     results.set(id, result => { clearTimeout(timer); results.delete(id); resolve(result); });
-    queue.push({ id, client: 'test', action, args });
+    queue.push({ id, client: 'test', action, args, reveal });
   });
-  const pages = (await run('list_pages')).text.split('\n');
-  const firstId = Number(/pageId=(\d+)/.exec(pages.find(line => line.endsWith(url)) ?? '')?.[1]);
-  assert.ok(Number.isInteger(firstId), pages.join('\n'));
-  const nested = await context.newPage(); await nested.goto(`${url}nested`); await nested.bringToFront();
-  const nestedId = Number(/pageId=(\d+) Nested/.exec((await run('list_pages')).text)?.[1]);
-  await run('select_page', { pageId: nestedId, bringToFront: false });
+  const selectedFrom = pages => Number(/^\* pageId=(\d+)/m.exec(pages)?.[1]);
+  const idFor = page => worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, page.url());
+  const moveToWorkWindow = async page => {
+    const id = await idFor(page);
+    const original = await worker.evaluate(id => chrome.tabs.get(id), id);
+    await run('select_page', { pageId: id });
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+    const result = await run('take_snapshot');
+    assert.ok(!result.error, result.error);
+    const workId = selectedFrom((await run('list_pages')).text);
+    assert.equal(workId, id, 'the moved tab keeps its original ID');
+    assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin, 'moving the tab does not reload its document');
+    const state = await worker.evaluate(async id => {
+      const { windowId } = await chrome.tabs.get(id);
+      return { windowId, focused: (await chrome.windows.get(windowId)).focused };
+    }, workId);
+    assert.notEqual(state.windowId, original.windowId);
+    assert.equal(state.focused, false, 'opening the work window keeps focus on the user window');
+    assert.equal(await worker.evaluate(async id => (await chrome.windows.get(id)).id, original.windowId), original.windowId);
+    return { work: page, workId, result };
+  };
+  const originalForm = first;
+  await originalForm.locator('#name').fill('Personal draft');
+  const originalNested = await context.newPage(); await originalNested.goto(`${url}nested`);
+  const { work: nested } = await moveToWorkWindow(originalNested);
+  await nested.locator('arara-cursor').waitFor({ state: 'attached' });
+  const inspector = await context.newCDPSession(nested);
+  const { root } = await inspector.send('DOM.getDocument');
+  const cursorNode = () => inspector.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'arara-cursor' });
+  const initialCursor = await cursorNode();
+  const { node: initialNode } = await inspector.send('DOM.describeNode', { nodeId: initialCursor.nodeId, depth: 2, pierce: true });
+  const initialNotice = initialNode.shadowRoots[0].children.find(child => child.attributes?.includes('notice'));
+  const { object: noticeObject } = await inspector.send('DOM.resolveNode', { backendNodeId: initialNotice.backendNodeId });
+  const settled = await inspector.send('Runtime.callFunctionOn', {
+    objectId: noticeObject.objectId,
+    functionDeclaration: 'function () { return Promise.all(this.getAnimations().map(animation => animation.finished)); }',
+    awaitPromise: true,
+  });
+  assert.equal(settled.exceptionDetails, undefined);
   const scrollPosition = () => nested.locator('main').evaluate(element => Math.round(element.scrollTop));
-  const screenshotColor = async () => {
+  const screenshotColors = async (...offsetsFromBottom) => {
     const shot = await run('take_screenshot'); assert.ok(!shot.error, shot.error);
-    return nested.evaluate(async data => {
+    return nested.evaluate(async ({ data, offsetsFromBottom }) => {
       const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
       const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
       const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
-      return Array.from(context.getImageData(Math.round(image.width / 2), Math.round(100 * devicePixelRatio), 1, 1).data).slice(0, 3);
-    }, shot.images[0].data);
+      return offsetsFromBottom.map(fromBottom => {
+        const [x, y] = fromBottom === null ? [Math.round(image.width / 2), Math.round(100 * devicePixelRatio)] : [Math.round(24 * devicePixelRatio), image.height - Math.round(fromBottom * devicePixelRatio)];
+        return Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
+      });
+    }, { data: shot.images[0].data, offsetsFromBottom });
   };
-  assert.deepEqual(await screenshotColor(), [240, 30, 30], 'initial screenshot shows the first section');
+  const [sectionColor, backdropColor, aboveNoticeColor] = await screenshotColors(null, 3, 49);
+  assert.deepEqual(sectionColor, [240, 30, 30], 'initial screenshot shows the first section');
+  assert.ok(backdropColor.every((channel, i) => Math.abs(channel - sectionColor[i] * .2) <= 2), `black is 80% opaque (${backdropColor})`);
+  assert.deepEqual(aboveNoticeColor, sectionColor, 'the backdrop ends at the top edge of the notice');
   assert.ok(!(await run('scroll', { direction: 'down', amount: 650 })).error);
   assert.ok(await scrollPosition() >= 640, 'scroll moves the inner viewport while the document is locked');
   assert.equal(await nested.evaluate(() => scrollY), 0, 'the document remains fixed');
@@ -79,30 +119,29 @@ try {
   assert.equal(await scrollPosition(), 0);
   assert.ok(!(await run('press_key', { key: 'End' })).error);
   assert.ok(await nested.locator('main').evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) < 2), 'End reaches the bottom before responding');
-  assert.deepEqual(await screenshotColor(), [30, 240, 30], 'screenshot updates after scrolling without navigation or clicks');
+  assert.deepEqual(await screenshotColors(null), [[30, 240, 30]], 'screenshot updates after scrolling without navigation or clicks');
   assert.ok(!(await run('press_key', { key: 'Home' })).error);
   assert.equal(await scrollPosition(), 0);
-  await run('select_page', { pageId: firstId, bringToFront: false });
-  const snapshot = await run('take_snapshot');
+  const { work: form, workId: formId, result: snapshot } = await moveToWorkWindow(originalForm);
   const field = /uid=(u\d+) [^\n]*"Name"/.exec(snapshot.text)?.[1], button = /uid=(u\d+) button "Greet"/.exec(snapshot.text)?.[1];
   assert.ok(field && button, snapshot.text);
+  assert.equal(await form.locator('#name').inputValue(), 'Personal draft', 'an unsaved draft survives the move');
   const typingStarted = Date.now();
   assert.ok(!(await run('fill', { uid: field, value: 'Arara' })).error);
   const typingMs = Date.now() - typingStarted;
   assert.ok(typingMs >= 5 * 25, `typing finished after the 2000 cpm animation (${typingMs} ms)`);
-  assert.equal(await first.locator('#name').inputValue(), 'Arara');
+  assert.equal(await form.locator('#name').inputValue(), 'Arara');
   assert.ok(!(await run('click', { uid: button })).error);
-  assert.equal(await first.locator('#out').innerText(), 'Hello Arara');
+  assert.equal(await form.locator('#out').innerText(), 'Hello Arara');
   assert.match((await run('read', { selector: '#out' })).text, /Hello Arara/);
   assert.match((await run('list_console_messages')).text, /clicked/);
   assert.equal((await run('evaluate_script', { function: '() => document.title' })).text, '"Form"');
-  assert.equal(await first.locator('arara-cursor').count(), 1);
-  assert.equal(await second.locator('arara-cursor').count(), 1);
-  const far = await context.newPage(); await far.goto(`${url}long`);
-  await far.bringToFront();
-  const farId = Number(/pageId=(\d+) Long/.exec((await run('list_pages')).text)?.[1]);
-  await run('select_page', { pageId: farId, bringToFront: false });
-  const farUid = /uid=(u\d+) button "Far away"/.exec((await run('take_snapshot')).text)?.[1];
+  assert.equal(await form.locator('arara-cursor').count(), 1);
+  assert.equal(await second.locator('arara-cursor').count(), 0);
+  assert.equal(await second.locator('#name').inputValue(), '', 'the tab left in the original window receives no input');
+  const originalFar = await context.newPage(); await originalFar.goto(`${url}long`);
+  const { work: far, workId: farTab, result: farSnapshot } = await moveToWorkWindow(originalFar);
+  const farUid = /uid=(u\d+) button "Far away"/.exec(farSnapshot.text)?.[1];
   assert.ok(farUid);
   const scrollStarted = Date.now();
   assert.ok(!(await run('click', { uid: farUid })).error);
@@ -111,11 +150,9 @@ try {
   assert.ok(await far.evaluate(() => scrollY) > 1500, 'scrolled to the button');
   assert.ok(await far.evaluate(() => { const box = document.querySelector('#far').getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }), 'button visible when the click returned');
   assert.ok(scrollMs >= 300, `the click waited for the smooth scroll and the cursor (${scrollMs} ms)`);
-  const late = await context.newPage(); await late.goto(`${url}late`);
-  await late.bringToFront();
-  const lateId = Number(/pageId=(\d+) Late/.exec((await run('list_pages')).text)?.[1]);
-  await run('select_page', { pageId: lateId, bringToFront: false });
-  const lateUid = /uid=(u\d+) [^\n]*"Late field"/.exec((await run('take_snapshot')).text)?.[1];
+  const originalLate = await context.newPage(); await originalLate.goto(`${url}late`);
+  const { work: late, result: lateSnapshot } = await moveToWorkWindow(originalLate);
+  const lateUid = /uid=(u\d+) [^\n]*"Late field"/.exec(lateSnapshot.text)?.[1];
   assert.ok(lateUid);
   assert.ok(!(await run('fill', { uid: lateUid, value: 'Arara' })).error);
   await late.waitForTimeout(600);
@@ -136,13 +173,9 @@ try {
   const newUid = /uid=(u\d+) [^\n]*"Late field"/.exec((await run('take_snapshot')).text)?.[1];
   assert.ok(!(await run('fill', { uid: newUid, value: 'Arara' })).error);
   assert.equal(await late.locator('#late').inputValue(), 'Arara');
-  const many = await context.newPage(); await many.goto(`${url}many`);
-  await many.bringToFront();
-  const manyId = Number(/pageId=(\d+) Many/.exec((await run('list_pages')).text)?.[1]);
-  await run('select_page', { pageId: manyId, bringToFront: false });
-  const manySnapshot = (await run('take_snapshot')).text;
+  const originalMany = await context.newPage(); await originalMany.goto(`${url}many`);
+  const { work: many, workId: manyTab, result: { text: manySnapshot } } = await moveToWorkWindow(originalMany);
   const manyUid = name => new RegExp(`uid=(u\\d+) button "${name}"`).exec(manySnapshot)?.[1];
-  const manyTab = await worker.evaluate(() => chrome.tabs.query({ title: 'Many' }).then(tabs => tabs[0].id));
   const isolated = func => worker.evaluate(([tabId, source]) => chrome.scripting.executeScript({ target: { tabId }, func: new Function(`return (${source})()`) }).then(result => result[0].result), [manyTab, func.toString()]);
   await isolated(() => {
     const cursor = globalThis.AraraCursor; globalThis.__events = [];
@@ -182,14 +215,139 @@ try {
   assert.equal(chase.length, 2, `cursor chased the element during the scroll: ${JSON.stringify(chase)}`);
   assert.ok(chase[0].scrollY < 100 && chase[1].scrollY > 1500, 'chase spans the whole scroll');
   await events();
-  const farTab = await worker.evaluate(() => chrome.tabs.query({ title: 'Long' }).then(tabs => tabs[0].id));
   await worker.evaluate(id => chrome.tabs.setZoom(id, 2), farTab);
   assert.equal(await worker.evaluate(id => globalThis.AraraTabs.hello(id).then(state => state.zoom), farTab), 2);
-  await first.bringToFront();
-  await run('select_page', { pageId: firstId, bringToFront: false });
+  await second.bringToFront();
+  const newId = selectedFrom((await run('new_page', { url: `${url}?new` })).text);
+  const tabState = id => worker.evaluate(id => chrome.tabs.get(id), id);
+  const originalWindow = (await tabState(await idFor(second))).windowId;
+  assert.equal((await tabState(newId)).windowId, originalWindow);
+  assert.equal((await tabState(newId)).active, false);
+  assert.ok(!(await run('fill', { selector: '#name', value: 'Moved tab' })).error);
+  const moved = await tabState(newId);
+  assert.notEqual(moved.windowId, originalWindow);
+  assert.equal(selectedFrom((await run('list_pages')).text), newId);
+  const parked = await worker.evaluate(async id => {
+    const [result] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => new Promise((resolve, reject) => {
+      const deadline = performance.now() + 5000;
+      const check = () => {
+        const cursor = globalThis.AraraCursor;
+        if (cursor.visible && cursor.position.x >= innerWidth - 30 && cursor.position.y >= innerHeight - 30) resolve(true);
+        else if (performance.now() > deadline) reject(new Error('Cursor did not park in the bottom-right corner.'));
+        else setTimeout(check, 50);
+      };
+      check();
+    }) });
+    return result.result;
+  }, newId);
+  assert.equal(parked, true);
+  await worker.evaluate(id => chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
+    const originalFrame = globalThis.requestAnimationFrame;
+    const originalTimeout = globalThis.setTimeout;
+    const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    globalThis.requestAnimationFrame = callback => originalFrame(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    globalThis.setTimeout = (callback, ms, ...args) => originalTimeout(callback, document.hidden ? 60000 : ms, ...args);
+    globalThis.restoreVisibilityFixture = () => {
+      globalThis.requestAnimationFrame = originalFrame;
+      globalThis.setTimeout = originalTimeout;
+      if (hidden) Object.defineProperty(document, 'hidden', hidden);
+      else delete document.hidden;
+    };
+  } }), newId);
+  const hiddenStarted = Date.now();
+  const hiddenFill = await run('fill', { selector: '#name', value: 'Hidden tab' });
+  assert.ok(!hiddenFill.error, hiddenFill.error);
+  assert.ok(Date.now() - hiddenStarted < 5000, 'the hidden tab fills without waiting for frames or throttled page timers');
+  const hiddenValue = await worker.evaluate(async id => {
+    const [entry] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
+      globalThis.restoreVisibilityFixture();
+      return document.querySelector('#name').value;
+    } });
+    return entry.result;
+  }, newId);
+  assert.equal(hiddenValue, 'Hidden tab');
+  await run('select_page', { pageId: formId });
   const shot = await run('take_screenshot');
   assert.equal(shot.images?.[0]?.mimeType, 'image/png');
-  console.log(`Agent in the user's tabs (snapshot, fill, click, read, console, script, screenshot, nested viewport scroll, PageUp/PageDown/Home/End, screenshot pixels after scroll, cursor in 2 tabs, smooth scroll before click, fill waits 500 ms after focus with smooth scroll, several clicks one by one with scroll, script clicks through the cursor, read with smooth scroll and cursor chase, zoom-aware size): PASS (Chromium ${context.browser()?.version() ?? ''})`);
+  await run('select_page', { pageId: await idFor(nested) });
+  assert.ok(!(await run('take_snapshot', {}, true)).error);
+  const { nodeId } = await cursorNode();
+  const { node } = await inspector.send('DOM.describeNode', { nodeId, depth: 6, pierce: true });
+  const badge = node.shadowRoots[0].children.find(child => child.attributes?.includes('notice'));
+  const [open] = badge.children;
+  const [logo, label] = open.children;
+  assert.ok(logo.attributes.includes('logo') && logo.children.some(child => child.localName === 'svg'), 'Arara logo renders to the left of the notice');
+  assert.ok(label.attributes.includes('label'));
+  assert.equal(open.localName, 'button');
+  await nested.bringToFront();
+  assert.ok(!(await run('take_snapshot', {}, true)).error);
+  const revealId = `c${sequence}`;
+  const { object } = await inspector.send('DOM.resolveNode', { backendNodeId: open.backendNodeId });
+  const inspect = async declaration => {
+    const { result } = await inspector.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: declaration, returnByValue: true });
+    return result.value;
+  };
+  const state = await inspect(function () {
+    this.click();
+    const style = getComputedStyle(this);
+    const bounds = this.getBoundingClientRect();
+    const logoIds = [...this.querySelectorAll('svg [id]')].map(element => element.id);
+    const logoReferencesMatch = logoIds.every(id => this.getRootNode().getElementById(id)?.closest('svg'));
+    return { padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], logoReferencesMatch, x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2, shadow: style.textShadow, corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius], disabled: this.disabled };
+  }.toString());
+  assert.deepEqual(state.padding, ['12px', '16px', '9px', '12px']);
+  assert.equal(state.logoReferencesMatch, true, 'the beak gradient resolves to the logo');
+  assert.deepEqual(state.corners, ['0px', '10px', '0px', '0px']);
+  assert.equal(state.shadow, 'none');
+  assert.equal(state.disabled, false);
+  assert.deepEqual(reveals, [], 'a synthetic site click cannot reveal the conversation');
+  const waitForReveal = async count => {
+    const deadline = Date.now() + 3000;
+    while (reveals.length < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(reveals, Array(count).fill(revealId));
+  };
+  await nested.mouse.click(state.x, state.y);
+  await waitForReveal(1);
+  await inspect(function () { this.focus(); }.toString());
+  await nested.keyboard.press('Enter');
+  await waitForReveal(2);
+  await nested.keyboard.press('Space');
+  await waitForReveal(3);
+  const rendered = async active => worker.evaluate(async ({ tabId, active }) => {
+    const [entry] = await chrome.scripting.executeScript({ target: { tabId }, args: [active], func: active => {
+      globalThis.AraraCursor.render({ active, revealId: active ? 'fixture' : undefined });
+      return !!document.querySelector('arara-cursor');
+    } });
+    return entry.result;
+  }, { tabId: await idFor(nested), active });
+  assert.equal(await rendered(false), true, 'exit keeps the notice mounted during the fade');
+  await nested.locator('arara-cursor').waitFor({ state: 'detached' });
+  assert.equal(await rendered(true), true);
+  const { nodeId: enteringNode } = await inspector.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'arara-cursor' });
+  const { node: entered } = await inspector.send('DOM.describeNode', { nodeId: enteringNode, depth: 4, pierce: true });
+  const newBadge = entered.shadowRoots[0].children.find(child => child.attributes?.includes('notice'));
+  const { object: newObject } = await inspector.send('DOM.resolveNode', { backendNodeId: newBadge.backendNodeId });
+  const { result: fade } = await inspector.send('Runtime.callFunctionOn', { objectId: newObject.objectId, functionDeclaration: 'function () { return this.getAnimations()[0]?.effect.getKeyframes().map(frame => Number(frame.opacity)); }', returnByValue: true });
+  assert.deepEqual(fade.value, [0, 1], 'enter animates opacity');
+  const restarted = await worker.evaluate(async tabId => {
+    const [entry] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+      const banner = document.querySelector('arara-cursor');
+      globalThis.AraraCursor.render({ active: false });
+      globalThis.AraraCursor.render({ active: true, revealId: 'fixture' });
+      return banner === document.querySelector('arara-cursor');
+    } });
+    return entry.result;
+  }, await idFor(nested));
+  assert.equal(restarted, true, 'a new action cancels the exit of the same notice');
+  await nested.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await rendered(false), false, 'reduced motion removes the notice without waiting');
+  await nested.emulateMedia({ reducedMotion: 'no-preference' });
+  await inspector.detach();
+  console.log(`Agent in separate background windows (snapshot, fill, click, read, console, script, screenshot, nested viewport scroll, PageUp/PageDown/Home/End, screenshot pixels after scroll, cursor limited to work tabs, idle cursor parks, user drafts preserved, smooth scroll before click, fill waits 500 ms after focus with smooth scroll, several clicks one by one with scroll, script clicks through the cursor, read with smooth scroll and cursor chase, zoom-aware size, notice design, animation, click and keyboard): PASS (Chromium ${context.browser()?.version() ?? ''})`);
 } finally {
   await context.close(); site.closeAllConnections(); ide.closeAllConnections(); site.close(); ide.close();
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

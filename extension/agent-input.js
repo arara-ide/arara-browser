@@ -1,7 +1,28 @@
 (() => {
   if (globalThis.AraraInput && globalThis.__araraRuntime === chrome.runtime?.id) return;
-  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const CHARS_PER_MINUTE = 2000, MAX_TYPING_MS = 60000, FOCUS_BEFORE_TYPING_MS = 500;
+  function delay(ms) {
+    const page = globalThis.document;
+    if (!page?.addEventListener || !chrome.runtime?.sendMessage) return new Promise(resolve => setTimeout(resolve, ms));
+    return new Promise(resolve => {
+      const deadline = performance.now() + ms;
+      let timer;
+      const done = () => { page.removeEventListener('visibilitychange', hidden); resolve(); };
+      const hidden = () => {
+        if (!page.hidden) return;
+        page.removeEventListener('visibilitychange', hidden);
+        clearTimeout(timer);
+        const remaining = Math.max(0, deadline - performance.now());
+        void chrome.runtime.sendMessage({ type: 'agentDelay', ms: remaining }).catch(() => null)
+          .then(result => { if (result?.ok) done(); else setTimeout(done, remaining); });
+      };
+      if (page.hidden) hidden();
+      else {
+        page.addEventListener('visibilitychange', hidden);
+        timer = setTimeout(done, ms);
+      }
+    });
+  }
   const typingStep = total => Math.min(60000 / CHARS_PER_MINUTE, MAX_TYPING_MS / Math.max(1, total));
   const requireConnected = element => { if (element.isConnected === false) throw new Error('Element is gone. Call take_snapshot again.'); };
   const nativeSetter = element => Object.getOwnPropertyDescriptor(element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : element.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype, 'value').set;
@@ -102,16 +123,20 @@
     return best;
   }
   async function scroll(element, args) {
-    const behavior = globalThis.AraraDom.smooth() ? 'smooth' : 'auto';
+    const behavior = document.hidden ? 'instant' : globalThis.AraraDom.smooth() ? 'smooth' : 'auto';
     if (element && !args.direction && !args.to && args.amount === undefined) {
-      element.scrollIntoView({ block: 'center', behavior });
-      return globalThis.AraraDom.settle(() => { const box = element.getBoundingClientRect(); return `${box.left},${box.top}`; });
+      const reveal = behavior => element.scrollIntoView({ block: 'center', behavior });
+      reveal(behavior);
+      return globalThis.AraraDom.settle(() => { const box = element.getBoundingClientRect(); return `${box.left},${box.top}`; }, { onHidden: () => reveal('instant') });
     }
     const target = scrollTarget(element, args.direction === 'left' || args.direction === 'right');
     const amount = Number(args.amount) || 600, d = args.direction ?? 'down';
-    if (args.to) target.scrollTo({ top: args.to === 'top' ? 0 : target.scrollHeight, behavior });
-    else target.scrollBy({ top: d === 'down' ? amount : d === 'up' ? -amount : 0, left: d === 'right' ? amount : d === 'left' ? -amount : 0, behavior });
-    await globalThis.AraraDom.settle(() => `${target.scrollLeft},${target.scrollTop}`);
+    const delta = { top: d === 'down' ? amount : d === 'up' ? -amount : 0, left: d === 'right' ? amount : d === 'left' ? -amount : 0 };
+    const top = args.to ? args.to === 'top' ? 0 : target.scrollHeight : target.scrollTop + delta.top;
+    const left = args.to ? target.scrollLeft : target.scrollLeft + delta.left;
+    if (args.to) target.scrollTo({ top, behavior });
+    else target.scrollBy({ ...delta, behavior });
+    await globalThis.AraraDom.settle(() => `${target.scrollLeft},${target.scrollTop}`, { onHidden: () => target.scrollTo({ top, left, behavior: 'instant' }) });
   }
   async function waitFor(args) {
     const end = Date.now() + Math.min(Number(args.timeout) || 10000, 60000);

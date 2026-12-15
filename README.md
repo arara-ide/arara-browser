@@ -1,6 +1,6 @@
 # Arara Browser
 
-Extensão Manifest V3, open source (MIT), que conecta seu navegador ao Arara Code. Ao mencionar **Meu navegador** no Arara Code ou no Arara Bot, a IA pode trabalhar nas suas abas, com o cursor visível enquanto ela trabalha.
+Extensão Manifest V3, open source (MIT), que conecta seu navegador ao Arara Code. Ao mencionar **Meu navegador** no Arara Code ou no Arara Bot, a IA trabalha em janelas separadas, com um aviso na aba controlada e o cursor visível. As janelas de trabalho abrem em segundo plano.
 
 A partir da 0.4.0 a extensão conecta sozinha ao Arara Code aberto, sem código, e funciona em qualquer site. A integração dedicada ao ChatGPT foi removida.
 
