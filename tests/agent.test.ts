@@ -56,10 +56,8 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
     scripting: { executeScript: vi.fn(async (request: { world?: string; target?: { tabId: number }; func?: () => unknown }) => [{ result: request.world === 'MAIN' ? { value: '42' } : { text: 'clicked' } }]) },
   };
   const fetch = vi.fn(async () => ({ text: async () => readFileSync('extension/arara.svg', 'utf8') }));
-  const scope: Record<string, unknown> = { chrome, URL, fetch, setTimeout, clearTimeout };
   const load = () => {
-    delete scope.AraraTabs;
-    delete scope.AraraAgent;
+    const scope: Record<string, unknown> = { chrome, URL, fetch, setTimeout, clearTimeout };
     scope.globalThis = scope;
     for (const file of ['agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
     return scope.AraraAgent as { execute(c: unknown): Promise<any>; handle(command: unknown, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string): Promise<void>; busy: boolean; HANDLERS: Record<string, unknown> };
