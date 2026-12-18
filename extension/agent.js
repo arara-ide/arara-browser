@@ -99,6 +99,46 @@
     switch (action) {
       case 'read': { if (element) await approach(element); void follow(element); return read(element); }
       case 'take_snapshot': { if (element) await approach(element); void follow(element); return snapshot(element ?? document.body); }
+      case 'drag': {
+        const target = required(element, action);
+        const points = args.points;
+        if (!Array.isArray(points) || points.length < 2 || points.length > 512 ||
+            points.some(p => !p || ![p.x, p.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1))) {
+          throw new Error('drag requires 2 to 512 normalized points.');
+        }
+        await approach(target);
+        const box = target.getBoundingClientRect();
+        const path = points.map(({ x, y }) => ({
+          clientX: box.left + x * (box.width - 1), clientY: box.top + y * (box.height - 1)
+        }));
+        const hit = point => document.elementFromPoint(point.clientX, point.clientY);
+        if (box.width < 1 || box.height < 1 || path.some(point => !target.contains(hit(point)))) {
+          throw new Error('Drag points must be visible on the target.');
+        }
+        let point = path[0];
+        await cursor?.moveTo(point.clientX, point.clientY);
+        const send = phase => {
+          const node = hit(point) ?? target;
+          const buttons = phase === 'up' ? 0 : 1;
+          const options = { ...point, bubbles: true, cancelable: true, composed: true, buttons, button: 0 };
+          node.dispatchEvent(new PointerEvent('pointer' + phase, {
+            ...options, button: phase === 'move' ? -1 : 0, pointerId: 1, pointerType: 'mouse',
+            isPrimary: true, pressure: buttons ? 0.5 : 0
+          }));
+          node.dispatchEvent(new MouseEvent('mouse' + phase, options));
+        };
+        try {
+          send('down');
+          for (const next of path.slice(1)) {
+            point = next;
+            send('move');
+          }
+        } finally {
+          send('up');
+        }
+        await cursor?.moveTo(point.clientX, point.clientY);
+        break;
+      }
       case 'hover': { const target = required(element, action); const { x, y } = await cursorAt(target, 'move'); input.hover(target, x, y); break; }
       case 'fill': { const target = required(element, action); await cursorAt(target, 'type'); await input.fill(target, String(args.value ?? '')); break; }
       case 'fill_form': {
