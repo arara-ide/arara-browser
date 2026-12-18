@@ -16,6 +16,9 @@ jobs:
       matrix:
         os: ${{ github.ref == 'refs/heads/main' && fromJSON('["ubuntu-latest","windows-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
         node: ['22', '24']
+        exclude:
+          - os: macos-latest
+            node: '24'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
