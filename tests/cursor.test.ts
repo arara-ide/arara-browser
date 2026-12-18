@@ -5,6 +5,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 function load(file: string, scope: Record<string, unknown>) { scope.globalThis = scope; runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope); return scope; }
 afterEach(() => { vi.useRealTimers(); });
 
+describe('waiting for a control', () => {
+  it('waits through absence, hidden state and aria-disabled before resolving', async () => {
+    vi.useFakeTimers();
+    const button = { matches: () => false, closest: vi.fn().mockReturnValue(true) };
+    const shown = vi.fn().mockReturnValue(false);
+    const querySelector = vi.fn().mockReturnValueOnce(null).mockReturnValue(button);
+    const { AraraInput } = load('agent-input.js', { chrome: {}, setTimeout, document: { querySelector }, AraraDom: { shown } }) as any;
+    const ready = vi.fn();
+    const pending = AraraInput.waitFor({ selector: 'button', enabled: true }).then(ready);
+    await vi.advanceTimersByTimeAsync(150);
+    shown.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ready).not.toHaveBeenCalled();
+    button.closest.mockReturnValue(null);
+    await vi.advanceTimersByTimeAsync(100);
+    await pending;
+    expect(ready).toHaveBeenCalledOnce();
+  });
+});
+
 describe('AI cursor realism', () => {
   it('lands on a random point inside the visible part of the element', () => {
     const { AraraDom } = load('agent-dom.js', { innerWidth: 1000, innerHeight: 800 }) as any;

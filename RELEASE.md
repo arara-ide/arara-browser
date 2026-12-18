@@ -1,3 +1,11 @@
+# Arara Browser 0.4.7
+
+No Firefox, as conversas usam abas próprias em uma janela de trabalho compartilhada por modo de privacidade. Cliques em links aguardam a navegação. A espera por seletor aceita controles visíveis e habilitados.
+
+# Arara Browser 0.4.6
+
+A navegação aguarda a nova página antes de liberar a próxima ação do lote no Firefox. Se a espera expirar, o lote para.
+
 # Arara Browser 0.4.5
 
 O aviso diz “Arara está controlando esta tela.” e tem mais espaço à direita.
