@@ -1,6 +1,6 @@
 {
   "name": "arara-browser",
-  "version": "0.4.5",
+  "version": "0.4.7",
   "private": true,
   "description": "Extensão de navegador do Arara Code",
   "license": "MIT",

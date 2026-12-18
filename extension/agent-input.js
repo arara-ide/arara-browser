@@ -141,9 +141,13 @@
   async function waitFor(args) {
     const end = Date.now() + Math.min(Number(args.timeout) || 10000, 60000);
     const wanted = [].concat(args.text ?? []).map(String);
+    if (args.enabled && !args.selector) throw new Error('An enabled control needs a selector.');
     while (Date.now() < end) {
-      if (wanted.length ? wanted.some(t => document.body.innerText.includes(t)) : args.selector && document.querySelector(args.selector)) return;
-      await delay(250);
+      const element = args.selector ? document.querySelector(args.selector) : document.body;
+      const ready = element && (!args.enabled || (globalThis.AraraDom.shown(element) &&
+        !element.matches(':disabled') && !element.closest('[inert], [aria-disabled="true"]')));
+      if (ready && (args.selector || wanted.length) && (!wanted.length || wanted.some(t => element.innerText.includes(t)))) return;
+      await delay(Math.min(100, Math.max(0, end - Date.now())));
     }
     throw new Error('Timed out waiting.');
   }

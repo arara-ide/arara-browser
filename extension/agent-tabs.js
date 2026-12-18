@@ -75,12 +75,31 @@
     await select(client, active.id);
     return active;
   }
-  async function moveToWorkWindow(tab) {
-    const peers = await chrome.tabs.query({ windowId: tab.windowId });
-    if (!peers.some(peer => peer.id !== tab.id)) return tab;
-    await chrome.windows.create({ tabId: tab.id, focused: false, incognito: tab.incognito === true }).catch(() => {});
+  let arranging = Promise.resolve();
+  async function arrangeWindow(tabId) {
+    const tab = await chrome.tabs.get(tabId);
+    const privateWindow = tab.incognito === true;
+    const sharedKey = privateWindow ? 'arara.shared.private' : 'arara.shared.normal';
+    const shared = globalThis.browser?.runtime?.getBrowserInfo ? await stored(sharedKey) : undefined;
+    const members = shared === undefined ? [] : await chrome.tabs.query({ windowId: shared }).catch(() => []);
+    const records = await Promise.all(members.map(member => stored(workWindowKey(member.id))));
+    const reusable = members.some((member, i) => records[i] === shared && Boolean(member.incognito) === privateWindow);
+    if (reusable && shared !== tab.windowId) {
+      await chrome.tabs.move(tab.id, { windowId: shared, index: -1 });
+    } else if (!reusable) {
+      const peers = await chrome.tabs.query({ windowId: tab.windowId });
+      if (!peers.some(peer => peer.id !== tab.id)) return tab;
+      await chrome.windows.create({ tabId: tab.id, focused: false, incognito: privateWindow }).catch(() => {});
+    }
     const work = await chrome.tabs.get(tab.id);
-    await session().set({ [workWindowKey(tab.id)]: work.windowId });
+    if (!reusable && work.windowId === tab.windowId) return work;
+    await session().set({ [workWindowKey(tab.id)]: work.windowId, [sharedKey]: work.windowId });
+    return work;
+  }
+  async function moveToWorkWindow(tab) {
+    const moving = arranging.then(() => arrangeWindow(tab.id));
+    arranging = moving.catch(() => {});
+    const work = await moving;
     if (work.windowId === tab.windowId || !pageAllowed(tab.url)) return work;
     await settled(tab.id, true);
     return chrome.tabs.get(tab.id);
@@ -121,13 +140,38 @@
     const url = String(args.url ?? '');
     if (!history && !httpUrl(url)) throw new Error('navigate_page needs an http(s) url.');
     const tab = await workTab(client, { requiresPage: history, revealId });
-    if (args.type === 'back') await chrome.tabs.goBack(tab.id);
-    else if (args.type === 'forward') await chrome.tabs.goForward(tab.id);
-    else if (args.type === 'reload') await chrome.tabs.reload(tab.id);
-    else await chrome.tabs.update(tab.id, { url });
-    await settled(tab.id, true);
-    const after = await chrome.tabs.get(tab.id);
+    const after = await followNavigation(tab.id, () => {
+      if (args.type === 'back') return chrome.tabs.goBack(tab.id);
+      if (args.type === 'forward') return chrome.tabs.goForward(tab.id);
+      if (args.type === 'reload') return chrome.tabs.reload(tab.id);
+      return chrome.tabs.update(tab.id, { url });
+    });
     return `url: ${after.url}\ntitle: ${after.title}`;
+  }
+  async function followNavigation(tabId, perform, click = false) {
+    const before = await chrome.tabs.get(tabId);
+    let loading = false, finished, timer;
+    const complete = new Promise(resolve => { finished = resolve; });
+    const listener = (id, change, current) => {
+      if (id !== tabId) return;
+      if (change.status === 'loading') loading = true;
+      if (current.status !== 'complete' || !pageAllowed(current.url) || current.pendingUrl) return;
+      if (change.status === 'complete' && (loading || current.url !== before.url)) finished(current);
+      if (change.url && !loading && current.url !== before.url && (click || current.url.split('#')[0] === before.url.split('#')[0])) finished(current);
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    try {
+      const result = await perform();
+      if (click && !loading && !result?.navigation) return result;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Navigation timed out. Check the tab before continuing.')), 30000);
+      });
+      const after = await Promise.race([complete, timeout]);
+      return click ? `click done.\nurl: ${after.url}\ntitle: ${after.title}` : after;
+    } finally {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(listener);
+    }
   }
   async function newPage(args, client) {
     const url = httpUrl(args.url) ? args.url : 'about:blank';
@@ -175,7 +219,7 @@
     const outcome = result?.result ?? {}, clicks = Array.isArray(outcome.clicks) ? outcome.clicks : [];
     let replay = '';
     if (clicks.length) {
-      replay = await runInTab(tab.id, 'click', { elements: clicks.map(selector => ({ selector })), marked: true }).then(text => text.split('\n')[0], error => `Clicks: ${error.message}`);
+      replay = await followNavigation(tab.id, () => runInTab(tab.id, 'click', { elements: clicks.map(selector => ({ selector })), marked: true }), true).then(text => text.split('\n')[0], error => `Clicks: ${error.message}`);
       replay = `\nThe script's clicks were made afterwards by the cursor, one by one: ${replay}`;
     }
     if (outcome.error) throw new Error(outcome.error + replay);
@@ -215,7 +259,8 @@
   }
   async function inPage(action, args, client, revealId) {
     const tab = await workTab(client, { revealId });
-    return runInTab(tab.id, action, args);
+    const perform = () => runInTab(tab.id, action, args);
+    return action === 'click' ? followNavigation(tab.id, perform, true) : perform();
   }
   async function readCookies(url, hostname) {
     const queries = [{ url }, { domain: hostname }];

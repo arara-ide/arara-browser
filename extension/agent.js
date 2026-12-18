@@ -73,7 +73,15 @@
         catch (error) { throw new Error(done ? `Clicked ${done} of ${total}. ${error.message}` : error.message); }
         if (done) await input.delay(BETWEEN_CLICKS_MS);
         const { x, y } = await cursorAt(target, 'click');
+        const anchor = target.closest?.('a[href]');
+        const link = anchor && !anchor.hasAttribute('download') && /^https?:/.test(anchor.protocol);
+        if (link && total > 1) throw new Error('Use a separate click step for navigation.');
         input.click(target, x, y, count);
+        if (link) {
+          const destination = anchor.target || document.querySelector('base[target]')?.target;
+          if (destination && !['_self', '_parent', '_top'].includes(destination.toLowerCase())) throw new Error('Link targets another tab. Check list_pages before continuing.');
+          return { navigation: true };
+        }
         done++; last = target;
       }
     } finally { if (args.marked) for (const node of document.querySelectorAll('[data-arara-click]')) node.removeAttribute('data-arara-click'); }
@@ -82,11 +90,12 @@
   }
   async function run(action, args = {}) {
     if (action === 'click') {
-      const { last, text } = await clickAll(args);
+      const { last, text, navigation } = await clickAll(args);
+      if (navigation) return { navigation };
       await input.delay(300);
       return `click done.${text ? ` ${text}` : ''} ${describe(last)}\nurl: ${location.href}\ntitle: ${document.title}`;
     }
-    const element = find(args);
+    const element = action === 'wait_for' ? null : find(args);
     switch (action) {
       case 'read': { if (element) await approach(element); void follow(element); return read(element); }
       case 'take_snapshot': { if (element) await approach(element); void follow(element); return snapshot(element ?? document.body); }
@@ -101,7 +110,7 @@
       case 'press_key': reading++; await input.key(args.key ?? 'Enter', element ?? undefined); break;
       case 'type_text': reading++; await input.type(args.text ?? ''); if (args.submitKey) await input.key(args.submitKey); break;
       case 'scroll': reading++; await input.scroll(element, args); break;
-      case 'wait_for': await input.waitFor(args); break;
+      case 'wait_for': await input.waitFor(args); return 'wait_for done.';
       case 'list_console_messages': return listing('console');
       case 'get_console_message': return entry('console', args.msgid ?? args.id);
       case 'list_network_requests': return listing('network');

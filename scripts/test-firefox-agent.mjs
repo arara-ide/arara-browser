@@ -19,8 +19,15 @@ const site = createServer(async (req, res) => {
     else finish(result);
     return;
   }
+  if (req.url.startsWith('/step/')) await new Promise(resolve => setTimeout(resolve, req.url === '/step/link' ? 900 : 180));
+  if (req.url === '/ready.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    res.end("setTimeout(() => { const button = document.createElement('button'); button.id = 'ready'; button.disabled = true; document.body.append(button); setTimeout(() => { button.disabled = false; button.textContent = 'Enabled'; }, 350); }, 200);");
+    return;
+  }
   res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" });
-  res.end('<!doctype html><title>Firefox agent fixture</title><h1>Strict CSP</h1><input id="name" aria-label="Name"><button id="go">Go</button>');
+  if (req.url === '/step/link') return res.end('<!doctype html><title>Destination</title><h1>Arrived</h1><script src="/ready.js"></script>');
+  res.end('<!doctype html><title>Firefox agent fixture</title><h1>Strict CSP</h1><input id="name" aria-label="Name"><button id="go">Go</button><a id="next" href="/step/link">Next</a>');
 });
 try {
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
@@ -72,6 +79,26 @@ try {
         check((await chrome.tabs.get(personal.id)).active, 'personal tab stays active in its window');
         const [moved] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => ({ origin: performance.timeOrigin, value: document.querySelector('#name').value }) });
         check(moved.result.origin === draft.result && moved.result.value === 'Unsaved draft', 'moving the original tab preserves the loaded page and unsaved draft');
+        const other = async (action, args) => {
+          const reply = await AraraAgent.execute({ client: 'second', action, args });
+          check(!reply.error, reply.error);
+          return reply.text;
+        };
+        const otherId = selectedFrom(await other('new_page', { url: ${JSON.stringify(url)} }));
+        await other('take_snapshot');
+        check(otherId !== id && (await chrome.tabs.get(otherId)).windowId === tab.windowId, 'two conversations share one work window');
+        check(selectedFrom(await run('list_pages')) === id, 'original selection retained');
+        await other('click', { selector: '#next' });
+        check((await other('read', { selector: 'h1' })).includes('Arrived'), 'click waits for the next document');
+        await other('wait_for', { selector: '#ready', enabled: true, timeout: 4000 });
+        check((await other('read', { selector: '#ready' })).includes('Enabled'), 'new control is enabled');
+        await other('close_page', { pageId: otherId });
+        for (let step = 1; step <= 10; step++) {
+          const destination = ${JSON.stringify(url)} + '/step/' + step;
+          const navigation = await run('navigate_page', { url: destination });
+          check(navigation.includes('url: ' + destination), 'stale navigation: ' + navigation);
+          check((await run('read', { selector: 'h1' })).includes('Strict CSP'), 'read after navigation ' + step);
+        }
         await run('navigate_page', { type: 'reload' });
         const send = chrome.tabs.sendMessage.bind(chrome.tabs);
         chrome.tabs.sendMessage = (id, message, ...rest) => message.type === 'agentRun' ? Promise.reject(new Error('No content message reply')) : send(id, message, ...rest);
@@ -104,7 +131,7 @@ try {
   child.on('exit', code => { if (code) fail(new Error(`Firefox runner exited ${code}: ${output}`)); });
   timer = setTimeout(() => fail(new Error(`Firefox test timed out: ${output}`)), 60000);
   assert.deepEqual(await completion, { ok: true });
-  console.log('Firefox packaged agent: separate work window, personal tab preserved, strict CSP, missing content scripts, unavailable message replies, snapshot, fill, one click, read, key, reload and one cursor: PASS');
+  console.log('Firefox packaged agent: 20 navigation/read steps, shared work window for two conversations, slow link, enabled control, personal tab preserved, strict CSP, missing content scripts, unavailable message replies, snapshot, fill, one click, read, key, reload and one cursor: PASS');
 } finally {
   clearTimeout(timer);
   if (child?.pid) {
