@@ -52,38 +52,44 @@ void chrome.storage.session.get('connectionStatus').then(session => {
 
 const current = chrome.runtime.getManifest().version;
 const firefox = /Firefox\//.test(navigator.userAgent);
-let updateTarget, releaseRevision = 0;
+const updateUri = `arara-code://arara.arara-ai/browser/update?browser=${firefox ? 'firefox' : 'chromium'}`;
+let updateAvailable = false, releaseRevision = 0;
 
 function renderUpdate({ update, failed, checked = true } = {}) {
-  const target = update && ((firefox && update.xpi) || update.url);
-  if (target !== updateTarget) setText('update-result');
+  const available = Boolean(update);
+  if (available !== updateAvailable) setText('update-result');
   const button = q('update');
-  const focusOnDownload = !target && document.activeElement === button;
-  updateTarget = target;
+  const focusOnVersion = !available && document.activeElement === button;
+  updateAvailable = available;
   const version = q('version');
   version.title = failed && !update ? chrome.i18n.getMessage('updateFailed', current) : '';
   const status = q('update-status');
   status.hidden = !checked || Boolean(update || failed);
   setText('update-status', 'updateCurrent');
-  button.hidden = !target;
-  if (focusOnDownload) version.focus();
+  button.hidden = !available;
+  if (focusOnVersion) version.focus();
+}
+
+async function openUpdateInArara() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined) await chrome.tabs.create({ url: updateUri });
+  else await chrome.tabs.update(tab.id, { url: updateUri });
 }
 
 q('update').onclick = async () => {
-  const target = updateTarget;
   const button = q('update');
-  if (button.disabled || !target) return;
+  if (button.disabled || !updateAvailable) return;
   const wasFocused = document.activeElement === button;
   button.disabled = true;
   setText('update-result', 'updateOpening');
   try {
-    await chrome.tabs.create({ url: target });
-    if (target === updateTarget) setText('update-result', 'updateOpened');
+    await openUpdateInArara();
+    if (updateAvailable) setText('update-result', 'updateOpened');
   } catch {
-    if (target === updateTarget) setText('update-result', 'updateOpenFailed');
+    if (updateAvailable) setText('update-result', 'updateOpenFailed');
   } finally {
     button.disabled = false;
-    if (wasFocused && document.activeElement === document.body) q(target === updateTarget ? 'update' : 'version').focus();
+    if (wasFocused && document.activeElement === document.body) q(updateAvailable ? 'update' : 'version').focus();
   }
 };
 
@@ -95,10 +101,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const release = changes.releaseCheck.newValue;
   renderUpdate(release?.current === current ? release : { checked: false });
 });
+void chrome.storage.local.get('releaseCheck').then(({ releaseCheck }) => {
+  if (!releaseRevision && releaseCheck?.current === current) renderUpdate(releaseCheck);
+}, () => {});
 void action('releaseCheck').then(result => {
-  if (!releaseRevision) renderUpdate(result ?? { failed: true });
+  if (!releaseRevision++) renderUpdate(result ?? { failed: true });
 }, () => {
-  if (!releaseRevision) renderUpdate({ failed: true });
+  if (!releaseRevision++) renderUpdate({ failed: true });
 });
 
 const allSites = { origins: ['<all_urls>'] };

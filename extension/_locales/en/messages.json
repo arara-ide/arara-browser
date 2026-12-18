@@ -60,13 +60,13 @@
     "message": "Couldn’t request access. Check this extension’s permissions in your browser."
   },
   "updateOpening": {
-    "message": "Opening download…"
+    "message": "Opening Arara Code…"
   },
   "updateOpened": {
-    "message": "Download opened in a new tab."
+    "message": "Finish the update in Arara Code."
   },
   "updateOpenFailed": {
-    "message": "Couldn’t open the download. Try again or update from Arara Code."
+    "message": "Couldn’t open Arara Code. Open Settings › Arara Browser in Arara Code and click Update."
   },
   "uiLanguage": {
     "message": "en"

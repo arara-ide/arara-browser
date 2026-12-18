@@ -1,3 +1,7 @@
+# Arara Browser 0.4.8
+
+O botão de atualização abre o Arara Code em Configurações › Arara Browser, com o botão Atualizar em foco, em vez de baixar o pacote de novo. O popup mostra a atualização pendente assim que abre, usando a última verificação salva.
+
 # Arara Browser 0.4.7
 
 No Firefox, as conversas usam abas próprias em uma janela de trabalho compartilhada por modo de privacidade. Cliques em links aguardam a navegação. A espera por seletor aceita controles visíveis e habilitados.
