@@ -60,13 +60,13 @@
     "message": "Não foi possível solicitar acesso. Confira as permissões da extensão nas configurações do navegador."
   },
   "updateOpening": {
-    "message": "Abrindo download…"
+    "message": "Abrindo o Arara Code…"
   },
   "updateOpened": {
-    "message": "Download aberto em uma nova aba."
+    "message": "Conclua a atualização no Arara Code."
   },
   "updateOpenFailed": {
-    "message": "Não foi possível abrir o download. Tente de novo ou atualize pelo Arara Code."
+    "message": "Não foi possível abrir o Arara Code. Abra Configurações › Arara Browser no Arara Code e clique em Atualizar."
   },
   "uiLanguage": {
     "message": "pt-BR"

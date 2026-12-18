@@ -39,13 +39,13 @@ type StorageChanges = Record<string, { newValue?: unknown }>;
 const translate = (key: string, value?: string) => (catalogs[1][key]?.message ?? key).replace('$1', value ?? '');
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function popup(overrides: Record<string, unknown> = {}, reads: { local?: () => Promise<unknown>; session?: () => Promise<unknown> } = {}) {
+function popup(overrides: Record<string, unknown> = {}, reads: { local?: () => Promise<unknown>; session?: () => Promise<unknown>; release?: () => Promise<unknown> } = {}, userAgent = 'Firefox/130') {
   const node = () => ({ value: '', textContent: '', title: '', hidden: false, disabled: false, type: 'password', dataset: {} as Record<string, string>, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, focus: vi.fn(), contains: () => false, onclick: null as null | (() => Promise<void>), oninput: null as null | (() => void), onsubmit: null as null | ((event: { preventDefault: () => void }) => Promise<void>) });
   const elements: Record<string, ReturnType<typeof node>> = Object.fromEntries(['logo', 'connection', 'detail', 'ides', 'update-status', 'update', 'sites', 'sites-status', 'sites-result', 'sites-help', 'version', 'update-result'].map(id => [id, node()]));
   const update = { version: '0.3.1', url: 'https://example.test/extension.zip', xpi: 'https://example.test/extension.xpi' };
   const downloads: string[] = [];
   const sendMessage = vi.fn(async (msg: { type: string }) => {
-    if (msg.type === 'releaseCheck') return { update, failed: false };
+    if (msg.type === 'releaseCheck') return reads.release ? reads.release() : { update, failed: false };
     if (msg.type === 'wake') return { ok: true };
     throw new Error('Could not establish connection. Receiving end does not exist.');
   });
@@ -56,28 +56,65 @@ function popup(overrides: Record<string, unknown> = {}, reads: { local?: () => P
     i18n: { getUILanguage: () => 'pt-BR', getMessage: translate },
     runtime: { sendMessage, getManifest: () => ({ version: '0.2.7' }) },
     storage: { local, session, onChanged: { addListener(listener: (change: StorageChanges, area: string) => void) { storageListeners.push(listener); } } },
-    tabs: { create: vi.fn(async ({ url }: { url: string }) => { downloads.push(url); }) },
+    tabs: {
+      query: vi.fn(async () => [{ id: 7 }]),
+      update: vi.fn(async (_id: number, { url }: { url: string }) => { downloads.push(url); }),
+      create: vi.fn(async ({ url }: { url: string }) => { downloads.push(url); }),
+    },
     permissions: { contains: async () => true, getAll: async () => ({ origins: [] }), onAdded: { addListener() {} }, onRemoved: { addListener() {} } },
   };
   Object.assign(chrome, overrides);
   const document = { documentElement: { lang: '' }, activeElement: null, querySelectorAll: () => [], getElementById: (id: string) => elements[id] };
   runInNewContext(readFileSync('extension/popup.js', 'utf8'), {
     document,
-    navigator: { userAgent: 'Firefox/130' },
+    navigator: { userAgent },
     chrome, atob, btoa, setTimeout: vi.fn(), clearTimeout: vi.fn(),
   });
   const emit = (area: string, key: string, newValue?: unknown) => storageListeners.forEach(listener => listener({ [key]: { newValue } }, area));
   return { elements, downloads, update, document, emit, chrome, sendMessage };
 }
 
-it('opens the update download and asks the background to connect right away, without any code field', async () => {
-  const { elements, downloads, update, sendMessage } = popup();
+it('opens the Arara Browser update in Arara Code instead of downloading, and asks the background to connect right away, without any code field', async () => {
+  const { elements, downloads, chrome, sendMessage } = popup();
   await flush();
   expect(sendMessage).toHaveBeenCalledWith({ type: 'wake' });
   expect(elements.update.hidden).toBe(false);
   await elements.update.onclick!();
-  expect(downloads).toEqual([update.xpi]);
+  expect(chrome.tabs.update).toHaveBeenCalledWith(7, { url: 'arara-code://arara.arara-ai/browser/update?browser=firefox' });
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  expect(downloads).toEqual(['arara-code://arara.arara-ai/browser/update?browser=firefox']);
+  expect(elements['update-result'].textContent).toBe(translate('updateOpened'));
   expect(readFileSync('extension/popup.html', 'utf8')).not.toMatch(/<input|<form/);
+});
+
+it('targets the Chromium update and falls back to a new tab without an active tab', async () => {
+  const { elements, chrome } = popup({}, {}, 'Chrome/130');
+  chrome.tabs.query.mockResolvedValueOnce([]);
+  await flush();
+  await elements.update.onclick!();
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: 'arara-code://arara.arara-ai/browser/update?browser=chromium' });
+  expect(chrome.tabs.update).not.toHaveBeenCalled();
+});
+
+it('shows a cached pending update as soon as the popup opens, before the background answers', async () => {
+  const pending = () => new Promise(() => {});
+  const { elements } = popup({}, { release: pending, local: async () => ({ releaseCheck: { current: '0.2.7', update: { version: '0.3.1' }, failed: false } }) });
+  await flush();
+  expect(elements.update.hidden).toBe(false);
+  expect(elements['update-status'].hidden).toBe(true);
+});
+
+it('ignores a cached update for another installed version or one read after the background answer', async () => {
+  const stale = popup({}, { release: () => new Promise(() => {}), local: async () => ({ releaseCheck: { current: '0.2.6', update: { version: '0.2.7' } } }) });
+  await flush();
+  expect(stale.elements.update.hidden).toBe(true);
+  let read!: (value: unknown) => void;
+  const late = popup({}, { release: async () => ({ update: null, failed: false }), local: () => new Promise(resolve => { read = resolve; }) });
+  await flush();
+  read({ releaseCheck: { current: '0.2.7', update: { version: '0.3.1' } } });
+  await flush();
+  expect(late.elements.update.hidden).toBe(true);
+  expect(late.elements['update-status'].hidden).toBe(false);
 });
 
 it('shows a friendly searching state, then connected with the Arara Code windows, and goes back when the heartbeat stops', async () => {
@@ -134,8 +171,8 @@ it('updates partial and full site access after denial, grant and revocation with
   }
 });
 
-it('shows the update blocker even when connected, uses a cached update on check failure and handles a rejected download', async () => {
-  const { elements, emit, update } = popup({ tabs: { create: async () => { throw new Error('Raw browser error'); } } });
+it('shows the update blocker even when connected, uses a cached update on check failure and handles a failure to open Arara Code', async () => {
+  const { elements, emit, update } = popup({ tabs: { query: async () => [{ id: 7 }], update: async () => { throw new Error('Raw browser error'); } } });
   await flush();
   emit('session', 'connectionStatus', { ok: true, ides: 1, time: Date.now() });
   emit('local', 'releaseCheck', { current: '0.2.7', update, failed: true });

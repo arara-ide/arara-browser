@@ -23,10 +23,10 @@ const context = await chromium.launchPersistentContext(profile, {
 });
 let hubMode = 'other';
 let release = { tag_name: 'v99.0.0', assets: [{ name: 'arara-browser-99.0.0.zip', state: 'uploaded', browser_download_url: 'https://github.com/arara-ide/arara-browser/releases/download/v99.0.0/arara-browser-99.0.0.zip' }] };
-let releaseStatus = 200, releaseRequests = 0;
+let releaseStatus = 200, releaseRequests = 0, releaseHold;
 const ide = createServer((request, response) => {
   request.resume();
-  if (request.url === '/release') { releaseRequests++; return response.writeHead(releaseStatus, { 'content-type': 'application/json' }).end(JSON.stringify(release)); }
+  if (request.url === '/release') { releaseRequests++; return void Promise.resolve(releaseHold).then(() => response.writeHead(releaseStatus, { 'content-type': 'application/json' }).end(JSON.stringify(release))); }
   if (request.url === '/cursor-fixture') return response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Cursor fixture</title><input aria-label="Fixture control" id="fixture-control">');
   if (request.url === '/arara/hello') return response.writeHead(hubMode === 'off' ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(hubMode === 'arara' ? { app: 'arara-code', protocol: 'arara-browser-hub/1' } : { app: 'another-local-app' }));
   if (hubMode !== 'arara' || !/^chrome-extension:\/\//.test(request.headers.origin ?? '')) return response.writeHead(403).end();
@@ -70,9 +70,21 @@ try {
     assert.equal(overflow, 0, `popup has no horizontal overflow at ${width} CSS px`);
   }
   await page.setViewportSize(initialViewport);
-  await page.evaluate(() => { chrome.tabs.create = async ({ url }) => { window.downloadUrl = url; }; });
+  await page.evaluate(() => { chrome.tabs.create = async () => { window.openedUrl = 'new-tab'; }; chrome.tabs.update = async (_id, { url }) => { window.openedUrl = url; }; });
   await page.locator('#update').click();
-  assert.equal(await page.evaluate(() => window.downloadUrl), release.assets[0].browser_download_url);
+  assert.equal(await page.evaluate(() => window.openedUrl), 'arara-code://arara.arara-ai/browser/update?browser=chromium');
+  assert.equal(await page.locator('#update-result').innerText(), await page.evaluate(() => chrome.i18n.getMessage('updateOpened')));
+  let releaseNow;
+  releaseHold = new Promise(resolve => { releaseNow = resolve; });
+  await worker.evaluate(async () => { const { releaseCheck } = await chrome.storage.local.get('releaseCheck'); await chrome.storage.local.set({ releaseCheck: { ...releaseCheck, checked: Date.now() - 12 * 60 * 60 * 1000, failed: false } }); });
+  const heldRequests = releaseRequests;
+  await worker.evaluate(() => { void poll(); });
+  while (releaseRequests === heldRequests) await new Promise(resolve => setTimeout(resolve, 20));
+  await page.reload();
+  await page.locator('#update:not([hidden])').waitFor({ timeout: 1000 });
+  releaseNow();
+  releaseHold = undefined;
+  await page.waitForFunction(() => chrome.storage.local.get('releaseCheck').then(({ releaseCheck }) => Date.now() - releaseCheck.checked < 60_000));
   const cachedRequests = releaseRequests;
   release = { tag_name: `v${manifest.version}`, assets: [] };
   await page.reload();
@@ -121,9 +133,9 @@ try {
   await page.locator('#update').waitFor({ timeout: 8000 });
   assert.equal(await page.locator('#update').innerText(), await page.evaluate(() => chrome.i18n.getMessage('updatePending')));
   assert.equal(await page.locator('#update-status').isVisible(), false);
-  await page.evaluate(() => { chrome.tabs.create = async ({ url }) => { window.downloadUrl = url; }; });
+  await page.evaluate(() => { window.openedUrl = undefined; chrome.tabs.update = async (_id, { url }) => { window.openedUrl = url; }; });
   await page.locator('#update').click();
-  assert.equal(await page.evaluate(() => window.downloadUrl), zipUrl);
+  assert.equal(await page.evaluate(() => window.openedUrl), 'arara-code://arara.arara-ai/browser/update?browser=chromium');
   await worker.evaluate(() => chrome.storage.local.set({ releaseCheck: { current: chrome.runtime.getManifest().version, checked: Date.now(), update: null } }));
   await page.locator('#update').waitFor({ state: 'hidden', timeout: 8000 });
   assert.deepEqual(errors, []);
