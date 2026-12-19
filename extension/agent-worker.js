@@ -1,7 +1,7 @@
 (() => {
   if (globalThis.AraraAgent) return;
   const tabs = globalThis.AraraTabs;
-  const PAGE_ACTIONS = new Set(['read', 'take_snapshot', 'click', 'hover', 'fill', 'fill_form', 'press_key', 'type_text', 'scroll', 'wait_for', 'list_console_messages', 'get_console_message', 'list_network_requests', 'get_network_request']);
+  const PAGE_ACTIONS = new Set(['read', 'take_snapshot', 'click', 'drag', 'hover', 'fill', 'fill_form', 'press_key', 'type_text', 'scroll', 'wait_for', 'list_console_messages', 'get_console_message', 'list_network_requests', 'get_network_request']);
   const HANDLERS = {
     list_pages: (_args, client) => tabs.listPages(client),
     navigate_page: (args, client, revealId) => tabs.navigate(args, client, revealId),
