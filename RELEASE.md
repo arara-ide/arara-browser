@@ -1,3 +1,19 @@
+# Arara Browser 0.4.12
+
+A extensão informa ao Arara Code uma sessão de conexão. Se o navegador perder o estado das ações em andamento, o Arara Code não reenvia cliques ou preenchimentos já despachados e avisa que a ação pode ter ocorrido. Ações interrompidas voltam marcadas como incertas. Em lotes, uma ação seguida de espera explícita dispensa a espera de estabilidade da página, porque a espera seguinte confirma o efeito.
+
+# Arara Browser 0.4.11
+
+Cliques e preenchimentos aguardam o alvo ficar disponível. Se a página trocar um controle, a extensão consulta novamente o seletor antes de agir. Um identificador removido interrompe a sequência.
+
+# Arara Browser 0.4.10
+
+O preenchimento de um campo já focado dispensa a espera de 500 ms. O cursor acompanha a rolagem desde o início. Entre cliques, a extensão observa a página antes de localizar o próximo alvo.
+
+# Arara Browser 0.4.9
+
+As ações respondem mais rápido. Depois de clicar, digitar ou rolar, a extensão espera a página parar de mudar (até 300 ms) em vez de aguardar sempre 300 ms. A digitação ficou duas vezes mais rápida e o intervalo entre cliques em lote caiu de 120 para 60 ms.
+
 # Arara Browser 0.4.8
 
 O botão de atualização abre o Arara Code em Configurações › Arara Browser, com o botão Atualizar em foco, em vez de baixar o pacote de novo. O popup mostra a atualização pendente assim que abre, usando a última verificação salva.

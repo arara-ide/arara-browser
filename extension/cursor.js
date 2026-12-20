@@ -4,6 +4,7 @@
   const SIZE = 22, TIP = { x: SIZE * 4 / 24, y: SIZE * 2 / 24 };
   let host, pointer, badge, button, label, revealId, shown = false, fade, frame = 0, motion, finish, advance, externalClock = false, scale = 1, pos = { x: 48, y: 48 }, target = { ...pos };
   const PARK_INSET = 24, PARK_DELAY = 1200;
+  let lastLanding = -Infinity, rapid = false;
   let announcementHost, announcement, announcementTimer, parkTimer, movement = 0, parked = true, active = false;
   const ARROW = `<svg width="${SIZE}" height="${SIZE}" viewBox="0 0 24 24"><path d="M4 2l15 9-7 1.6L8.6 20z" fill="#fff" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
   const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
@@ -117,19 +118,23 @@
       }
     });
   }
-  function moveTo(x, y, speed = 1) {
+  function moveTo(x, y, speed = 1, maxMs = 0) {
     if (!shown || !host?.isConnected) return Promise.resolve();
     const run = ++movement;
     clearTimeout(parkTimer);
     parked = false;
-    return travel(x, y, speed).then(() => schedulePark(run));
+    rapid = Date.now() - lastLanding < PARK_DELAY;
+    return travel(x, y, rapid ? Math.max(2, speed) : speed, maxMs).then(() => {
+      if (run === movement) lastLanding = Date.now();
+      schedulePark(run);
+    });
   }
-  function travel(x, y, speed = 1) {
+  function travel(x, y, speed = 1, maxMs = 0) {
     const to = { x: Math.round(x), y: Math.round(y) };
     if (to.x === target.x && to.y === target.y && motion) return motion;
     target = to;
     if (still() || Math.hypot(to.x - pos.x, to.y - pos.y) < 2) { stop(); place(to); return Promise.resolve(); }
-    const from = { ...pos }, path = curve(from, to), total = durationFor(from, to) / speed, start = performance.now();
+    const from = { ...pos }, path = curve(from, to), natural = durationFor(from, to) / speed, total = maxMs > 0 ? Math.min(natural, maxMs) : natural, start = performance.now();
     return (motion = animate(now => { const t = Math.min(1, (now - start) / total); place(path(ease(t))); return t >= 1; }, () => place(to)));
   }
   function chase(aim, until, delay = 0) {
@@ -163,6 +168,8 @@
     if (!next?.active) {
       if (!shown) return;
       shown = false;
+      lastLanding = -Infinity;
+      rapid = false;
       revealId = undefined;
       if (button) button.disabled = true;
       pointer.style.visibility = 'hidden';
@@ -207,9 +214,10 @@
   async function press() {
     if (!shown || !host?.isConnected || reducedMotion()) return;
     const pressed = pointer;
+    const duration = rapid ? 60 : 140;
     pressed.classList.add('click');
-    if (!externalClock && globalThis.AraraInput) await globalThis.AraraInput.delay(140);
-    else await new Promise(resolve => setTimeout(resolve, 140));
+    if (!externalClock && globalThis.AraraInput) await globalThis.AraraInput.delay(duration);
+    else await new Promise(resolve => setTimeout(resolve, duration));
     pressed.classList.remove('click');
   }
   globalThis.addEventListener?.('resize', () => resize());

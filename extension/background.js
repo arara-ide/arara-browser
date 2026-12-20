@@ -43,6 +43,14 @@ async function post(path, data, wait = 0) {
 
 const unfinished = () => [...new Set([...inFlight, ...outbox.keys()])];
 const remember = () => chrome.storage.session.set({ inFlight: unfinished() });
+let connectionSession;
+async function sessionId() {
+  if (connectionSession) return connectionSession;
+  const { connectionSession: saved } = await chrome.storage.session.get('connectionSession');
+  connectionSession = typeof saved === 'string' ? saved : crypto.randomUUID();
+  if (saved !== connectionSession) await chrome.storage.session.set({ connectionSession });
+  return connectionSession;
+}
 
 function flush() {
   return flushing ??= (async () => {
@@ -81,7 +89,7 @@ async function drain() {
 
 async function reportOrphans() {
   orphans ??= ((await chrome.storage.session.get('inFlight')).inFlight ?? []).filter(id => typeof id === 'string' && !inFlight.has(id));
-  for (const id of orphans.splice(0)) outbox.set(id, { error: chrome.i18n.getMessage('actionInterrupted') });
+  for (const id of orphans.splice(0)) outbox.set(id, { error: chrome.i18n.getMessage('actionInterrupted'), uncertain: true });
   await flush();
   await remember();
 }
@@ -111,7 +119,7 @@ async function runPoll() {
     await setStatus({ ok: true, ides: (await chrome.storage.session.get('connectionStatus')).connectionStatus?.ides ?? 1 });
     wait = POLL_WAIT_MS;
     const started = Date.now();
-    const reply = await post('/browser/poll', { name: browserName(), version, outdated: update ? { latest: update.version } : null, wait, running: unfinished() });
+    const reply = await post('/browser/poll', { name: browserName(), version, outdated: update ? { latest: update.version } : null, wait, running: unfinished(), session: await sessionId() });
     if (reply?.reload === true && !globalThis.AraraAgent?.busy) { chrome.runtime.reload(); return { ok: true }; }
     await setStatus({ ok: true, ides: Number.isInteger(reply?.ides) && reply.ides > 0 ? reply.ides : 1 });
     await dispatch(reply?.commands);

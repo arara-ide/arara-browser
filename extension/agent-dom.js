@@ -93,6 +93,20 @@
     });
   }
   const boxKey = element => () => { const b = element.getBoundingClientRect(); return `${Math.round(b.left)},${Math.round(b.top)},${scrollX},${scrollY}`; };
+  function quiet({ idle = 60, max = 300, root = document.documentElement } = {}) {
+    if (document.hidden) return Promise.resolve();
+    if (typeof MutationObserver !== 'function' || !root) return new Promise(resolve => setTimeout(resolve, max));
+    return new Promise(resolve => {
+      let timer;
+      const finish = () => { observer.disconnect(); clearTimeout(timer); clearTimeout(limit); document.removeEventListener?.('visibilitychange', hidden); resolve(); };
+      const hidden = () => { if (document.hidden) finish(); };
+      const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(finish, idle); });
+      const limit = setTimeout(finish, max);
+      document.addEventListener?.('visibilitychange', hidden);
+      observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+      timer = setTimeout(finish, idle);
+    });
+  }
   function reveal(element) {
     if (visibleEnough(element.getBoundingClientRect())) return { moving: false, settled: Promise.resolve() };
     const reveal = behavior => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
@@ -115,5 +129,5 @@
     const box = element.getBoundingClientRect();
     return pointIn(box, random) ?? { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
   }
-  globalThis.AraraDom = { shown, find, snapshot, read, point, pointIn, reveal, settle, smooth, aimAt, visibleEnough, describe };
+  globalThis.AraraDom = { shown, find, snapshot, read, point, pointIn, reveal, settle, quiet, smooth, aimAt, visibleEnough, describe };
 })();

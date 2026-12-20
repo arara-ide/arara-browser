@@ -1,6 +1,6 @@
 (() => {
   if (globalThis.AraraPageAgent && globalThis.__araraRuntime === chrome.runtime?.id) return;
-  const { find, snapshot, read, pointIn, reveal, aimAt, describe } = globalThis.AraraDom;
+  const { find, snapshot, read, pointIn, reveal, aimAt, describe, quiet } = globalThis.AraraDom;
   const input = globalThis.AraraInput;
   const logs = { console: [], network: [] };
   document.addEventListener('arara-page-log', event => {
@@ -16,21 +16,34 @@
   const required = (element, action) => element ?? (() => { throw new Error(`${action} needs uid or selector.`); })();
   const cursor = globalThis.AraraCursor;
   let reading = 0;
-  const CHASE_DURING_SCROLL = 0.5, MAX_CLICKS = 40, BETWEEN_CLICKS_MS = 120;
+  const MAX_CLICKS = 40;
   async function approach(element) {
     reading++;
     const aim = aimAt(element);
     const { moving, settled } = reveal(element);
-    if (moving && cursor) await cursor.chase(aim, settled, Math.random() < CHASE_DURING_SCROLL ? 0 : 180 + Math.random() * 220);
+    if (moving && cursor) await cursor.chase(aim, settled, 0);
     else await settled;
     return aim;
   }
-  async function cursorAt(element, action) {
-    const aim = await approach(element);
-    const at = aim();
-    await cursor?.moveTo(at.x, at.y);
-    if (action === 'click') await cursor?.press();
-    return at;
+  async function cursorAt(item, action) {
+    const deadline = performance.now() + 1800;
+    const resolve = () => item.uid || !item.selector ? required(find(item), action) : document.querySelector(item.selector);
+    const available = target => target?.isConnected && input.enabled(target) && (action !== 'fill' || !target.readOnly);
+    const hit = (target, point) => target.contains(document.elementFromPoint(point.x, point.y));
+    do {
+      const target = resolve();
+      if (available(target)) {
+        const aim = await approach(target);
+        const at = aim();
+        await cursor?.moveTo(at.x, at.y);
+        if (target === resolve() && available(target) && hit(target, at)) {
+          if (action === 'click') await cursor?.press();
+          if (target === resolve() && available(target) && hit(target, at)) return { target, ...at };
+        }
+      }
+      await input.delay(50, true);
+    } while (performance.now() < deadline);
+    throw new Error('Target is not ready or is covered. Call take_snapshot again.');
   }
   const visibleText = element => {
     const box = element.getBoundingClientRect();
@@ -68,11 +81,10 @@
     let done = 0, last = null;
     try {
       for (const item of targets.slice(0, MAX_CLICKS)) {
-        let target;
-        try { target = required(find(item), 'click'); }
+        let point;
+        try { point = await cursorAt(item, 'click'); }
         catch (error) { throw new Error(done ? `Clicked ${done} of ${total}. ${error.message}` : error.message); }
-        if (done) await input.delay(BETWEEN_CLICKS_MS);
-        const { x, y } = await cursorAt(target, 'click');
+        const { target, x, y } = point;
         const anchor = target.closest?.('a[href]');
         const link = anchor && !anchor.hasAttribute('download') && /^https?:/.test(anchor.protocol);
         if (link && total > 1) throw new Error('Use a separate click step for navigation.');
@@ -92,10 +104,10 @@
     if (action === 'click') {
       const { last, text, navigation } = await clickAll(args);
       if (navigation) return { navigation };
-      await input.delay(300);
+      if (args.settle !== false) await quiet();
       return `click done.${text ? ` ${text}` : ''} ${describe(last)}\nurl: ${location.href}\ntitle: ${document.title}`;
     }
-    const element = action === 'wait_for' ? null : find(args);
+    let element = ['wait_for', 'hover', 'fill', 'fill_form'].includes(action) ? null : find(args);
     switch (action) {
       case 'read': { if (element) await approach(element); void follow(element); return read(element); }
       case 'take_snapshot': { if (element) await approach(element); void follow(element); return snapshot(element ?? document.body); }
@@ -139,12 +151,17 @@
         await cursor?.moveTo(point.clientX, point.clientY);
         break;
       }
-      case 'hover': { const target = required(element, action); const { x, y } = await cursorAt(target, 'move'); input.hover(target, x, y); break; }
-      case 'fill': { const target = required(element, action); await cursorAt(target, 'type'); await input.fill(target, String(args.value ?? '')); break; }
+      case 'hover': { const point = await cursorAt(args, action); element = point.target; input.hover(element, point.x, point.y); break; }
+      case 'fill': { element = (await cursorAt(args, action)).target; await input.fill(element, String(args.value ?? '')); break; }
       case 'fill_form': {
         const items = Array.isArray(args.elements) ? args.elements : [];
         const step = input.typingStep(items.reduce((sum, item) => sum + String(item.value ?? '').length, 0));
-        for (const item of items) { const field = required(find(item), action); await cursorAt(field, 'type'); await input.fill(field, String(item.value ?? ''), step); }
+        for (const [index, item] of items.entries()) {
+          try {
+            const { target } = await cursorAt(item, 'fill');
+            await input.fill(target, String(item.value ?? ''), step);
+          } catch (error) { throw new Error(`Filled ${index} of ${items.length}. ${error.message}`); }
+        }
         break;
       }
       case 'press_key': reading++; await input.key(args.key ?? 'Enter', element ?? undefined); break;
@@ -157,7 +174,7 @@
       case 'get_network_request': return entry('network', args.reqid ?? args.id);
       default: throw new Error(`Unsupported action ${action}.`);
     }
-    await input.delay(300);
+    if (args.settle !== false) await quiet();
     return `${action} done.${element ? ` ${describe(element)}` : ''}\nurl: ${location.href}\ntitle: ${document.title}`;
   }
   let receivedCursorState = false;
