@@ -108,6 +108,28 @@ try {
         const button = /uid=(u\\d+) button "Go"/.exec(snapshot)?.[1];
         check(field && button, 'snapshot exposes controls');
         await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelector('#go').addEventListener('click', event => { event.currentTarget.dataset.clicks = String(Number(event.currentTarget.dataset.clicks || 0) + 1); event.currentTarget.textContent = 'Clicked'; }) });
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
+          const first = document.createElement('button');
+          first.id = 'begin';
+          first.onclick = () => {
+            first.dataset.count = String(Number(first.dataset.count || 0) + 1);
+            setTimeout(() => {
+              const next = document.createElement('button');
+              next.id = 'later';
+              next.disabled = true;
+              document.body.append(next);
+              setTimeout(() => {
+                const replacement = next.cloneNode();
+                replacement.disabled = false;
+                replacement.onclick = () => { first.textContent = 'Completed ' + first.dataset.count; };
+                next.replaceWith(replacement);
+              }, 220);
+            }, 150);
+          };
+          document.body.append(first);
+        } });
+        await run('click', { elements: [{ selector: '#begin' }, { selector: '#later' }] });
+        check((await run('read', { selector: '#begin' })).includes('Completed 1'), 'delayed batch without replay');
         await run('fill', { uid: field, value: 'Firefox' });
         await run('click', { uid: button });
         check((await run('read', { selector: '#go' })).includes('Clicked'), 'read after click');

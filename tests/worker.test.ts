@@ -7,8 +7,8 @@ const HELLO = { app: 'arara-code', protocol: 'arara-browser-hub/1' };
 
 type Hub = { port: number; hello?: unknown; polls?: Array<Record<string, unknown>>; fail?: boolean; ides?: number };
 
-async function fixture(options: { hubs?: Hub[]; update?: { version: string; url: string }; firefox?: boolean; brands?: string[]; inFlight?: string[]; hold?: boolean; controlling?: boolean } = {}) {
-  const session = new Map<string, unknown>(options.inFlight ? [['inFlight', options.inFlight]] : []);
+async function fixture(options: { hubs?: Hub[]; update?: { version: string; url: string }; firefox?: boolean; brands?: string[]; inFlight?: string[]; hold?: boolean; controlling?: boolean; connectionSession?: string } = {}) {
+  const session = new Map<string, unknown>([...(options.inFlight ? [['inFlight', options.inFlight] as const] : []), ...(options.connectionSession ? [['connectionSession', options.connectionSession] as const] : [])]);
   const local = new Map<string, unknown>([['worker', 'worker-1'], ['connection', { port: 12345, token: 'old-token' }]]);
   const store = (values: Map<string, unknown>) => ({
     get: async (keys: string | string[]) => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(k => [k, values.get(k)])),
@@ -139,9 +139,24 @@ describe('automatic connection to Arara Code', () => {
   it('reports actions cut by a browser restart as interrupted instead of running them again', async () => {
     const f = await fixture({ inFlight: ['lost-1'] });
     await vi.waitFor(() => expect(f.results).toHaveLength(1));
-    expect(f.results[0].body).toMatchObject({ id: 'lost-1', result: { error: expect.stringContaining('reiniciou') } });
+    expect(f.results[0].body).toMatchObject({ id: 'lost-1', result: { error: expect.stringContaining('reiniciou'), uncertain: true } });
     expect(f.AraraAgent.handle).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(f.session.get('inFlight')).toEqual([]));
+  });
+
+  it('sends a connection session that survives a worker restart and changes when the session storage is lost', async () => {
+    const f = await fixture();
+    await vi.waitFor(() => expect(f.polls.length).toBeGreaterThan(1), { timeout: 5000 });
+    const session = f.polls[0].body.session as string;
+    expect(session).toMatch(/^[0-9a-f-]{36}$/);
+    expect(f.polls.every(poll => poll.body.session === session)).toBe(true);
+    expect(f.session.get('connectionSession')).toBe(session);
+    const restarted = await fixture({ connectionSession: session });
+    await vi.waitFor(() => expect(restarted.polls.length).toBeGreaterThan(0));
+    expect(restarted.polls[0].body.session).toBe(session);
+    const reloaded = await fixture();
+    await vi.waitFor(() => expect(reloaded.polls.length).toBeGreaterThan(0));
+    expect(reloaded.polls[0].body.session).not.toBe(session);
   });
 
   it('refuses work while a newer release exists and tells the hub the version', async () => {

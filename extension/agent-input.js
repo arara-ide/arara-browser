@@ -1,15 +1,16 @@
 (() => {
   if (globalThis.AraraInput && globalThis.__araraRuntime === chrome.runtime?.id) return;
-  const CHARS_PER_MINUTE = 2000, MAX_TYPING_MS = 60000, FOCUS_BEFORE_TYPING_MS = 500;
-  function delay(ms) {
+  const CHARS_PER_MINUTE = 4000, MAX_TYPING_MS = 60000, FOCUS_BEFORE_TYPING_MS = 500;
+  function delay(ms, watch = false) {
     const page = globalThis.document;
     if (!page?.addEventListener || !chrome.runtime?.sendMessage) return new Promise(resolve => setTimeout(resolve, ms));
     return new Promise(resolve => {
       const deadline = performance.now() + ms;
-      let timer;
-      const done = () => { page.removeEventListener('visibilitychange', hidden); resolve(); };
+      let timer, observer;
+      const done = () => { observer?.disconnect(); clearTimeout(timer); page.removeEventListener('visibilitychange', hidden); resolve(); };
       const hidden = () => {
         if (!page.hidden) return;
+        observer?.disconnect();
         page.removeEventListener('visibilitychange', hidden);
         clearTimeout(timer);
         const remaining = Math.max(0, deadline - performance.now());
@@ -20,6 +21,10 @@
       else {
         page.addEventListener('visibilitychange', hidden);
         timer = setTimeout(done, ms);
+        if (watch && page.documentElement && typeof MutationObserver === 'function') {
+          observer = new MutationObserver(done);
+          observer.observe(page.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+        }
       }
     });
   }
@@ -69,8 +74,10 @@
       return setValue(element, option.value);
     }
     if (!typable(element)) return setValue(element, value);
-    element.focus();
-    await delay(FOCUS_BEFORE_TYPING_MS);
+    if (element.ownerDocument?.activeElement !== element) {
+      element.focus();
+      await delay(FOCUS_BEFORE_TYPING_MS);
+    }
     requireConnected(element);
     clear(element);
     await typeInto(element, value, step);
@@ -138,18 +145,19 @@
     else target.scrollBy({ ...delta, behavior });
     await globalThis.AraraDom.settle(() => `${target.scrollLeft},${target.scrollTop}`, { onHidden: () => target.scrollTo({ top, left, behavior: 'instant' }) });
   }
+  const enabled = element => globalThis.AraraDom.shown(element) && !element.matches(':disabled') &&
+    !element.closest('[inert], [aria-disabled="true"], [aria-busy="true"]');
   async function waitFor(args) {
     const end = Date.now() + Math.min(Number(args.timeout) || 10000, 60000);
     const wanted = [].concat(args.text ?? []).map(String);
     if (args.enabled && !args.selector) throw new Error('An enabled control needs a selector.');
     while (Date.now() < end) {
       const element = args.selector ? document.querySelector(args.selector) : document.body;
-      const ready = element && (!args.enabled || (globalThis.AraraDom.shown(element) &&
-        !element.matches(':disabled') && !element.closest('[inert], [aria-disabled="true"]')));
+      const ready = element && (!args.enabled || enabled(element));
       if (ready && (args.selector || wanted.length) && (!wanted.length || wanted.some(t => element.innerText.includes(t)))) return;
-      await delay(Math.min(100, Math.max(0, end - Date.now())));
+      await delay(Math.min(100, Math.max(0, end - Date.now())), true);
     }
     throw new Error('Timed out waiting.');
   }
-  globalThis.AraraInput = { delay, fill, click, hover, key, type, scroll, waitFor, typingStep, CHARS_PER_MINUTE, FOCUS_BEFORE_TYPING_MS };
+  globalThis.AraraInput = { enabled, delay, fill, click, hover, key, type, scroll, waitFor, typingStep, CHARS_PER_MINUTE, FOCUS_BEFORE_TYPING_MS };
 })();
