@@ -1,3 +1,7 @@
+# Arara Browser 0.4.13
+
+Após 15 segundos de inatividade do agente, a aba volta à posição anterior na janela de origem, preservando a aba selecionada e o foco. Se a janela de origem foi fechada, a aba fica aberta na janela de trabalho.
+
 # Arara Browser 0.4.12
 
 A extensão informa ao Arara Code uma sessão de conexão. Se o navegador perder o estado das ações em andamento, o Arara Code não reenvia cliques ou preenchimentos já despachados e avisa que a ação pode ter ocorrido. Ações interrompidas voltam marcadas como incertas. Em lotes, uma ação seguida de espera explícita dispensa a espera de estabilidade da página, porque a espera seguinte confirma o efeito.

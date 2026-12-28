@@ -347,6 +347,29 @@ try {
   assert.equal(await rendered(false), false, 'reduced motion removes the notice without waiting');
   await nested.emulateMedia({ reducedMotion: 'no-preference' });
   await inspector.detach();
+  const returnPage = await context.newPage();
+  await returnPage.goto(url);
+  const returnId = await idFor(returnPage);
+  const origin = await worker.evaluate(id => chrome.tabs.get(id), returnId);
+  await context.newPage();
+  await moveToWorkWindow(returnPage);
+  const beforeReturn = await worker.evaluate(async windowId => {
+    const [active] = await chrome.tabs.query({ windowId, active: true });
+    return { activeId: active.id, focusedId: (await chrome.windows.getLastFocused()).id };
+  }, origin.windowId);
+  await worker.evaluate(async ({ tabId, windowId }) => {
+    const deadline = Date.now() + 22000;
+    while ((await chrome.tabs.get(tabId)).windowId !== windowId) {
+      if (Date.now() > deadline) throw new Error('The idle tab did not return to its origin.');
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }, { tabId: returnId, windowId: origin.windowId });
+  const restored = await worker.evaluate(id => chrome.tabs.get(id), returnId);
+  assert.equal(restored.index, origin.index);
+  assert.equal(restored.active, false);
+  assert.equal((await worker.evaluate(id => chrome.tabs.get(id), beforeReturn.activeId)).active, true);
+  assert.equal(await worker.evaluate(async () => (await chrome.windows.getLastFocused()).id), beforeReturn.focusedId);
+  console.log('Idle tab returned to its original index without stealing focus: PASS');
   console.log(`Agent in separate background windows (snapshot, fill, click, read, console, script, screenshot, nested viewport scroll, PageUp/PageDown/Home/End, screenshot pixels after scroll, cursor limited to work tabs, idle cursor parks, user drafts preserved, smooth scroll before click, fill waits 500 ms after focus with smooth scroll, several clicks one by one with scroll, script clicks through the cursor, read with smooth scroll and cursor chase, zoom-aware size, notice design, animation, click and keyboard): PASS (Chromium ${context.browser()?.version() ?? ''})`);
 } finally {
   await context.close(); site.closeAllConnections(); ide.closeAllConnections(); site.close(); ide.close();

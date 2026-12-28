@@ -126,7 +126,7 @@ async function runPoll() {
     schedule(reply?.commands?.length || Date.now() - started >= 1000 ? 0 : 1000);
     return { ok: true };
   } catch {
-    if (hub) void globalThis.AraraTabs?.setCursor({ active: false });
+    if (hub && !globalThis.AraraAgent?.busy) void globalThis.AraraTabs?.setCursor({ active: false });
     hub = undefined;
     await setStatus({ ok: false }).catch(() => {});
     schedule(RETRY_MS);

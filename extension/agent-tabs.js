@@ -5,7 +5,9 @@
   const session = () => chrome.storage.session;
   const selectionKey = client => `arara.selection.${clientOf(client)}`;
   const ownershipKey = id => `arara.window.${id}`;
-  const workWindowKey = id => `arara.workWindow.${id}`;
+  const workWindowPrefix = 'arara.workWindow.';
+  const workWindowKey = id => `${workWindowPrefix}${id}`;
+  const workWindowId = record => record?.windowId ?? record;
   const stored = async key => (await session().get(key))[key];
   const selectedFor = client => stored(selectionKey(client));
   const select = (client, id) => session().set({ [selectionKey(client)]: id });
@@ -60,7 +62,9 @@
     if (!active) {
       const ids = [...controlled.keys()];
       controlled.clear();
-      await Promise.all(ids.map(sendCursor));
+      restoring = arranging.then(restoreTabs).catch(() => {});
+      arranging = restoring;
+      await Promise.all([...ids.map(sendCursor), arranging]);
       return;
     }
     controlled.set(tabId, revealId);
@@ -75,7 +79,29 @@
     await select(client, active.id);
     return active;
   }
-  let arranging = Promise.resolve();
+  let arranging = Promise.resolve(), restoring = arranging;
+  async function restoreTabs() {
+    const entries = Object.entries(await session().get(null))
+      .filter(([key, record]) => key.startsWith(workWindowPrefix) && record?.origin)
+      .sort(([, a], [, b]) => b.order - a.order);
+    for (const [key, { windowId, origin }] of entries) {
+      const id = Number(key.slice(workWindowPrefix.length));
+      const tab = await chrome.tabs.get(id).catch(() => null);
+      if (tab?.windowId === windowId) {
+        const peers = await chrome.tabs.query({ windowId: origin.windowId }).catch(() => []);
+        const active = peers.find(peer => peer.active);
+        if (peers.length) {
+          try {
+            const moved = await chrome.tabs.move(id, { windowId: origin.windowId, index: Math.min(origin.index, peers.length) });
+            if (active && moved?.active) await chrome.tabs.update(active.id, { active: true });
+          } catch {
+            continue;
+          }
+        }
+      }
+      await session().remove(key);
+    }
+  }
   async function arrangeWindow(tabId) {
     const tab = await chrome.tabs.get(tabId);
     const privateWindow = tab.incognito === true;
@@ -83,17 +109,22 @@
     const shared = globalThis.browser?.runtime?.getBrowserInfo ? await stored(sharedKey) : undefined;
     const members = shared === undefined ? [] : await chrome.tabs.query({ windowId: shared }).catch(() => []);
     const records = await Promise.all(members.map(member => stored(workWindowKey(member.id))));
-    const reusable = members.some((member, i) => records[i] === shared && Boolean(member.incognito) === privateWindow);
-    if (reusable && shared !== tab.windowId) {
+    const reusable = members.some((member, i) => workWindowId(records[i]) === shared && Boolean(member.incognito) === privateWindow);
+    if (reusable && shared === tab.windowId) return tab;
+    const peers = await chrome.tabs.query({ windowId: tab.windowId });
+    if (!peers.some(peer => peer.id !== tab.id)) return tab;
+    if (reusable) {
       await chrome.tabs.move(tab.id, { windowId: shared, index: -1 });
-    } else if (!reusable) {
-      const peers = await chrome.tabs.query({ windowId: tab.windowId });
-      if (!peers.some(peer => peer.id !== tab.id)) return tab;
+    } else {
       await chrome.windows.create({ tabId: tab.id, focused: false, incognito: privateWindow }).catch(() => {});
     }
     const work = await chrome.tabs.get(tab.id);
-    if (!reusable && work.windowId === tab.windowId) return work;
-    await session().set({ [workWindowKey(tab.id)]: work.windowId, [sharedKey]: work.windowId });
+    if (work.windowId === tab.windowId) return work;
+    await session().set({ [workWindowKey(tab.id)]: {
+      windowId: work.windowId,
+      origin: { windowId: tab.windowId, index: tab.index },
+      order: performance.timeOrigin + performance.now(),
+    }, [sharedKey]: work.windowId });
     return work;
   }
   async function moveToWorkWindow(tab) {
@@ -105,12 +136,13 @@
     return chrome.tabs.get(tab.id);
   }
   async function workTab(client, { requiresPage = true, revealId } = {}) {
+    await restoring;
     const tab = await current(client);
     const url = tab.pendingUrl ?? tab.url;
     if (requiresPage && !pageAllowed(url)) throw new Error(`This tab (${url}) does not allow extensions. Navigate to a web page first.`);
     const record = await stored(workWindowKey(tab.id));
     let pending = preparing.get(tab.id);
-    if (!pending && record !== tab.windowId) {
+    if (!pending && workWindowId(record) !== tab.windowId) {
       pending = moveToWorkWindow(tab).finally(() => preparing.delete(tab.id));
       preparing.set(tab.id, pending);
     }
