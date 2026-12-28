@@ -33,7 +33,7 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
     runtime: { getURL: (path: string) => `chrome-extension://test/${path}` },
     tabs: {
       query: vi.fn(async (filter: { active?: boolean; windowId?: number }) => tabs.filter(tab => (filter.active === undefined || tab.active === filter.active) && (filter.windowId === undefined || tab.windowId === filter.windowId))),
-      get: vi.fn(async (id: number) => { const tab = tabs.find(t => t.id === id); if (!tab) throw new Error('gone'); return { ...tab }; }),
+      get: vi.fn(async (id: number) => { const tab = tabs.find(t => t.id === id); if (!tab) throw new Error('gone'); return { ...tab, index: tabs.filter(peer => peer.windowId === tab.windowId).indexOf(tab) }; }),
       update: vi.fn(async (id: number, change: { url?: string }) => {
         const tab = Object.assign(tabs.find(t => t.id === id)!, change);
         if (change.url) for (const update of updates) update(id, { status: 'complete' }, tab);
@@ -55,7 +55,7 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
     },
     cookies: { getAll: vi.fn(async (_details: { url?: string; domain?: string }) => [] as Array<Record<string, unknown>>) },
     storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, session: {
-      get: vi.fn(async (key: string) => ({ [key]: session.get(key) })),
+      get: vi.fn(async (key: string | null) => key === null ? Object.fromEntries(session) : { [key]: session.get(key) }),
       set: vi.fn(async (values: Record<string, unknown>) => { for (const [key, value] of Object.entries(values)) session.set(key, value); }),
       remove: vi.fn(async (key: string) => { session.delete(key); }),
     } },
@@ -63,7 +63,7 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
   };
   const fetch = vi.fn(async () => ({ text: async () => readFileSync('extension/arara.svg', 'utf8') }));
   const load = (firefox = false) => {
-    const scope: Record<string, unknown> = { chrome, URL, fetch, setTimeout, clearTimeout };
+    const scope: Record<string, unknown> = { chrome, URL, fetch, performance, setTimeout, clearTimeout };
     if (firefox) scope.browser = { runtime: { getBrowserInfo: vi.fn() } };
     scope.globalThis = scope;
     for (const file of ['agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
@@ -86,6 +86,21 @@ describe('agent in the user browser', () => {
     const restarted = f.restart(true);
     for (const [index, client] of clients.entries()) {
       expect((await restarted.execute({ client, action: 'list_pages' })).text).toContain('* pageId=' + (index + 1));
+    }
+  });
+  it('returns the tab at its original index after inactivity without focusing its window', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      await f.agent.execute({ action: 'select_page', args: { pageId: 2 } });
+      await f.agent.handle({ id: 'read', action: 'read' }, async () => {});
+      expect((await f.chrome.tabs.get(2)).windowId).not.toBe(9);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(f.chrome.tabs.move).toHaveBeenCalledWith(2, { windowId: 9, index: 1 });
+      expect(f.chrome.windows.update).not.toHaveBeenCalled();
+      expect(f.chrome.tabs.update).toHaveBeenCalledWith(1, { active: true });
+    } finally {
+      vi.useRealTimers();
     }
   });
   it('stops on missing navigation without repeating the link click', async () => {
