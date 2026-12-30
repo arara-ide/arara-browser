@@ -45,7 +45,7 @@ async function fixture(options: { hubs?: Hub[]; update?: { version: string; url:
   const handled: Array<{ command: Record<string, unknown>; refusal?: string }> = [];
   let finishFirefox: (() => void) | undefined;
   const AraraAgent = {
-    busy: false,
+    busy: false, finish: vi.fn(), keepAlive: vi.fn(),
     handle: vi.fn(async (command: Record<string, unknown>, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string) => {
       handled.push({ command, refusal });
       if (options.firefox || options.hold) await new Promise<void>(resolve => { finishFirefox = resolve; });
@@ -115,6 +115,12 @@ describe('automatic connection to Arara Code', () => {
     expect(f.session.get('connectionStatus')).toMatchObject({ ok: true });
   });
 
+  it('finishes focus for the named clients without dispatching another page action', async () => {
+    const f = await fixture({ hubs: [{ port: 47317, hello: HELLO, polls: [{ active: ['c', 5], finished: ['a', null, 'b'], commands: [] }] }] });
+    await vi.waitFor(() => expect(f.AraraAgent.finish.mock.calls).toEqual([['a'], ['b']]));
+    expect(f.AraraAgent.keepAlive.mock.calls).toEqual([['c']]);
+    expect(f.handled).toEqual([]);
+  });
   it('runs commands of several conversations at once and reports each result to the hub', async () => {
     const f = await fixture({ hubs: [{ port: 47317, hello: HELLO, polls: [{ commands: [{ id: 'a', client: 'claude:1', action: 'click', args: {} }, { id: 'b', client: 'codex:2', action: 'read', args: {} }], ides: 3 }], ides: 3 }] });
     await vi.waitFor(() => expect(f.results.map(result => result.body.id).sort()).toEqual(['a', 'b']));

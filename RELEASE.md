@@ -1,3 +1,9 @@
+# Arara Browser 0.4.14
+
+Por padrão, as abas ficam na janela atual. Em Configurações → Arara Suíte → Arara Browser → Abas e janelas, ative **Usar uma janela separada** para manter o comportamento anterior.
+
+Ações que precisam de foco se alternam na mesma janela. Outras janelas continuam disponíveis. Na janela atual, a extensão volta à aba anterior ao fim da tarefa se você não tiver trocado de aba.
+
 # Arara Browser 0.4.13
 
 Após 15 segundos de inatividade do agente, a aba volta à posição anterior na janela de origem, preservando a aba selecionada e o foco. Se a janela de origem foi fechada, a aba fica aberta na janela de trabalho.
