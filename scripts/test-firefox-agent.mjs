@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { Script } from 'node:vm';
 import { unzipSync } from 'fflate';
 
 const folder = await mkdtemp(join(tmpdir(), 'arara-browser-firefox-'));
@@ -48,7 +49,7 @@ try {
       const report = value => fetch(${JSON.stringify(url + '/result')}, { method: 'POST', body: JSON.stringify(value) });
       const check = (value, message) => { if (!value) throw new Error(message); };
       const run = async (action, args = {}) => {
-        const result = await AraraAgent.execute({ action, args });
+        const result = await AraraAgent.execute({ action, args, separateWindow: true });
         if (result.error) throw new Error(action + ': ' + result.error);
         return result.text;
       };
@@ -69,6 +70,13 @@ try {
         const personal = await chrome.tabs.create({ url: ${JSON.stringify(url)} });
         const id = selectedFrom(await run('new_page', { url: ${JSON.stringify(url)} }));
         check((await chrome.tabs.get(id)).windowId === personal.windowId, 'new tab opens alongside the personal tab');
+        await AraraAgent.execute({ client: 'shared', action: 'select_page', args: { pageId: id } });
+        const sharedSnapshot = await AraraAgent.execute({ client: 'shared', action: 'take_snapshot' });
+        check(!sharedSnapshot.error, sharedSnapshot.error);
+        const current = await chrome.tabs.get(id);
+        check(current.active && current.windowId === personal.windowId, 'default keeps control in the same window');
+        await AraraAgent.finish('shared');
+        check((await chrome.tabs.get(personal.id)).active, 'finishing gives the original tab back');
         const [draft] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
           document.querySelector('#name').value = 'Unsaved draft';
           return performance.timeOrigin;
@@ -80,7 +88,7 @@ try {
         const [moved] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => ({ origin: performance.timeOrigin, value: document.querySelector('#name').value }) });
         check(moved.result.origin === draft.result && moved.result.value === 'Unsaved draft', 'moving the original tab preserves the loaded page and unsaved draft');
         const other = async (action, args) => {
-          const reply = await AraraAgent.execute({ client: 'second', action, args });
+          const reply = await AraraAgent.execute({ client: 'second', action, args, separateWindow: true });
           check(!reply.error, reply.error);
           return reply.text;
         };
@@ -141,6 +149,7 @@ try {
       } catch (error) { await report({ error: String(error.message || error) + '\\n' + String(error.stack || '') }); }
     })();
   `);
+  new Script(await readFile(join(extension, 'firefox-test.js'), 'utf8'), { filename: 'firefox-test.js' });
   const binary = process.env.ARARA_FIREFOX_BINARY ?? (process.platform === 'darwin' ? '/Applications/Firefox.app/Contents/MacOS/firefox' : 'firefox');
   const command = ['exec', '--yes', '--package=web-ext@10.8.0', '--', 'web-ext', 'run', '--no-config-discovery', '--source-dir', extension, '--firefox', binary, '--no-reload', '--no-input', '--args=-headless'];
   child = process.env.npm_execpath

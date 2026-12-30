@@ -1,5 +1,6 @@
 (() => {
   if (globalThis.AraraTabs) return;
+  const focus = globalThis.AraraFocus;
   const DEFAULT_CLIENT = 'default';
   const controlled = new Map(), preparing = new Map();
   const session = () => chrome.storage.session;
@@ -62,7 +63,7 @@
     if (!active) {
       const ids = [...controlled.keys()];
       controlled.clear();
-      restoring = arranging.then(restoreTabs).catch(() => {});
+      restoring = arranging.then(() => focus.finish()).then(() => restoreTabs()).catch(() => {});
       arranging = restoring;
       await Promise.all([...ids.map(sendCursor), arranging]);
       return;
@@ -80,8 +81,8 @@
     return active;
   }
   let arranging = Promise.resolve(), restoring = arranging;
-  async function restoreTabs() {
-    const entries = Object.entries(await session().get(null))
+  async function restoreTabs(key = null) {
+    const entries = Object.entries(await session().get(key))
       .filter(([key, record]) => key.startsWith(workWindowPrefix) && record?.origin)
       .sort(([, a], [, b]) => b.order - a.order);
     for (const [key, { windowId, origin }] of entries) {
@@ -127,30 +128,41 @@
     }, [sharedKey]: work.windowId });
     return work;
   }
-  async function moveToWorkWindow(tab) {
-    const moving = arranging.then(() => arrangeWindow(tab.id));
+  async function placeTab(tab, separateWindow) {
+    const moving = arranging.then(async () => {
+      if (separateWindow) return arrangeWindow(tab.id);
+      await restoreTabs(workWindowKey(tab.id));
+      return chrome.tabs.get(tab.id);
+    });
     arranging = moving.catch(() => {});
     const work = await moving;
     if (work.windowId === tab.windowId || !pageAllowed(tab.url)) return work;
     await settled(tab.id, true);
     return chrome.tabs.get(tab.id);
   }
-  async function workTab(client, { requiresPage = true, revealId } = {}) {
+  async function prepareTab(tab, separateWindow) {
+    const record = await stored(workWindowKey(tab.id));
+    const inWorkWindow = workWindowId(record) === tab.windowId;
+    let pending = preparing.get(tab.id);
+    if (!pending && separateWindow !== inWorkWindow) {
+      pending = focus.place(tab, separateWindow, () => placeTab(tab, separateWindow)).finally(() => preparing.delete(tab.id));
+      preparing.set(tab.id, pending);
+    }
+    return pending ?? tab;
+  }
+  async function workTab(options, perform, { requiresPage = true, passive = false } = {}) {
+    const { client, separateWindow, revealId } = options;
     await restoring;
     const tab = await current(client);
     const url = tab.pendingUrl ?? tab.url;
     if (requiresPage && !pageAllowed(url)) throw new Error(`This tab (${url}) does not allow extensions. Navigate to a web page first.`);
-    const record = await stored(workWindowKey(tab.id));
-    let pending = preparing.get(tab.id);
-    if (!pending && workWindowId(record) !== tab.windowId) {
-      pending = moveToWorkWindow(tab).finally(() => preparing.delete(tab.id));
-      preparing.set(tab.id, pending);
-    }
-    const work = pending ? await pending : tab;
+    const work = await prepareTab(tab, separateWindow);
     if (requiresPage && !pageAllowed(work.url)) throw new Error(`This tab (${work.url}) does not allow extensions. Navigate to a web page first.`);
-    if (!work.active) await chrome.tabs.update(work.id, { active: true });
-    await setCursor({ active: true, tabId: work.id, revealId });
-    return work;
+    const run = async target => {
+      await setCursor({ active: true, tabId: target.id, revealId });
+      return perform(target);
+    };
+    return passive ? run(work) : focus.run(work, options, run);
   }
   function settled(tabId, expectsPage = false) {
     return new Promise(resolve => {
@@ -167,18 +179,19 @@
     const selected = await selectedFor(client);
     return (await chrome.tabs.query({})).map(tab => line(tab, selected)).join('\n');
   }
-  async function navigate(args, client, revealId) {
+  async function navigate(args, options) {
     const history = ['back', 'forward', 'reload'].includes(args.type);
     const url = String(args.url ?? '');
     if (!history && !httpUrl(url)) throw new Error('navigate_page needs an http(s) url.');
-    const tab = await workTab(client, { requiresPage: history, revealId });
-    const after = await followNavigation(tab.id, () => {
-      if (args.type === 'back') return chrome.tabs.goBack(tab.id);
-      if (args.type === 'forward') return chrome.tabs.goForward(tab.id);
-      if (args.type === 'reload') return chrome.tabs.reload(tab.id);
-      return chrome.tabs.update(tab.id, { url });
-    });
-    return `url: ${after.url}\ntitle: ${after.title}`;
+    return workTab(options, async tab => {
+      const after = await followNavigation(tab.id, () => {
+        if (args.type === 'back') return chrome.tabs.goBack(tab.id);
+        if (args.type === 'forward') return chrome.tabs.goForward(tab.id);
+        if (args.type === 'reload') return chrome.tabs.reload(tab.id);
+        return chrome.tabs.update(tab.id, { url });
+      });
+      return `url: ${after.url}\ntitle: ${after.title}`;
+    }, { requiresPage: history });
   }
   async function followNavigation(tabId, perform, click = false) {
     const before = await chrome.tabs.get(tabId);
@@ -205,10 +218,12 @@
       chrome.tabs.onUpdated.removeListener(listener);
     }
   }
-  async function newPage(args, client) {
+  async function newPage(args, options) {
+    const { client, separateWindow } = options;
     const url = httpUrl(args.url) ? args.url : 'about:blank';
-    const tab = await chrome.tabs.create({ url, active: args.background === false });
+    const tab = await chrome.tabs.create({ url, active: false });
     await session().set({ [ownershipKey(tab.id)]: null, [selectionKey(client)]: tab.id });
+    if (args.background === false) await focus.run(await prepareTab(tab, separateWindow), options, () => {});
     await settled(tab.id, pageAllowed(url));
     return listPages(client);
   }
@@ -220,19 +235,31 @@
   async function closePage(args, client) {
     const id = Number(args.pageId ?? await selectedFor(client));
     if (await stored(ownershipKey(id)) === undefined) throw new Error('close_page can only close tabs opened by the agent.');
-    await chrome.tabs.remove(id);
+    const tab = await chrome.tabs.get(id);
+    await focus.place(tab, true, () => chrome.tabs.remove(id));
     if (await selectedFor(client) === id) await session().remove(selectionKey(client));
     return listPages(client);
   }
-  async function screenshot(client, revealId) {
-    const tab = await workTab(client, { revealId });
-    const data = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-    const captured = await chrome.tabs.get(tab.id);
-    if (!captured.active || captured.windowId !== tab.windowId) throw new Error('The active tab changed during capture.');
-    return { text: `Screenshot of ${tab.url}`, images: [{ data: data.replace(/^data:image\/png;base64,/, ''), mimeType: 'image/png' }] };
+  async function screenshot(tab) {
+    let changed = false;
+    const activated = ({ windowId, tabId }) => {
+      if (windowId === tab.windowId && tabId !== tab.id) changed = true;
+    };
+    const verify = async () => {
+      const current = await chrome.tabs.get(tab.id);
+      if (changed || !current.active || current.windowId !== tab.windowId) throw new Error('The active tab changed during capture.');
+    };
+    chrome.tabs.onActivated.addListener(activated);
+    try {
+      await verify();
+      const data = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      await verify();
+      return { text: `Screenshot of ${tab.url}`, images: [{ data: data.replace(/^data:image\/png;base64,/, ''), mimeType: 'image/png' }] };
+    } finally {
+      chrome.tabs.onActivated.removeListener(activated);
+    }
   }
-  async function evaluate(args, client, revealId) {
-    const tab = await workTab(client, { revealId });
+  async function evaluate(tab, args) {
     const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', args: [String(args.function ?? args.script ?? ''), `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`], func: async (source, run) => {
       const clicks = [], click = HTMLElement.prototype.click, dispatch = EventTarget.prototype.dispatchEvent;
       const queue = element => {
@@ -257,9 +284,8 @@
     if (outcome.error) throw new Error(outcome.error + replay);
     return String(outcome.value ?? 'undefined').slice(0, 40000) + replay;
   }
-  async function device(args, client, revealId) {
+  async function device(tab, args) {
     const size = DEVICES[args.device === 'mobile' ? 'mobile' : 'desktop'];
-    const tab = await workTab(client, { revealId });
     await chrome.windows.update(tab.windowId, { ...size, state: 'normal' });
     return `Window resized to ${size.width}×${size.height}.`;
   }
@@ -289,10 +315,11 @@
     if (reply.error) throw new Error(reply.error);
     return reply.text;
   }
-  async function inPage(action, args, client, revealId) {
-    const tab = await workTab(client, { revealId });
-    const perform = () => runInTab(tab.id, action, args);
-    return action === 'click' ? followNavigation(tab.id, perform, true) : perform();
+  function inPage(action, args, options) {
+    return workTab(options, tab => {
+      const perform = () => runInTab(tab.id, action, args);
+      return action === 'click' ? followNavigation(tab.id, perform, true) : perform();
+    }, { passive: options.passive });
   }
   async function readCookies(url, hostname) {
     const queries = [{ url }, { domain: hostname }];
@@ -330,5 +357,5 @@
     if (controlled.delete(id)) void sendCursor(id);
   });
   chrome.tabs.onZoomChange?.addListener(({ tabId }) => { if (controlled.has(tabId)) void sendCursor(tabId); });
-  globalThis.AraraTabs = { setCursor, hello: stateFor, canReveal: (id, revealId) => typeof revealId === 'string' && controlled.get(id) === revealId, isControlling: id => controlled.has(id), listPages, navigate, newPage, selectPage, closePage, screenshot, evaluate, device, inPage, exportSession };
+  globalThis.AraraTabs = { setCursor, hello: stateFor, canReveal: (id, revealId) => typeof revealId === 'string' && controlled.get(id) === revealId, isControlling: id => controlled.has(id), workTab, listPages, navigate, newPage, selectPage, closePage, screenshot, evaluate, device, inPage, exportSession };
 })();

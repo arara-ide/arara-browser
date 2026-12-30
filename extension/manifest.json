@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "description": "__MSG_extensionDescription__",
   "permissions": [
     "storage",
@@ -17,6 +17,7 @@
     "service_worker": "background.js",
     "scripts": [
       "updates.js",
+      "agent-focus.js",
       "agent-tabs.js",
       "agent-worker.js",
       "background.js"

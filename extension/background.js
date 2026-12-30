@@ -1,4 +1,4 @@
-if (typeof importScripts === 'function') importScripts('updates.js', 'agent-tabs.js', 'agent-worker.js');
+if (typeof importScripts === 'function') importScripts('updates.js', 'agent-focus.js', 'agent-tabs.js', 'agent-worker.js');
 const HUB_PORTS = [47317, 47318, 47319, 47320, 47321];
 const HUB_PROTOCOL = 'arara-browser-hub/1';
 const POLL_WAIT_MS = 8000, RETRY_MS = 2000;
@@ -122,6 +122,12 @@ async function runPoll() {
     const reply = await post('/browser/poll', { name: browserName(), version, outdated: update ? { latest: update.version } : null, wait, running: unfinished(), session: await sessionId() });
     if (reply?.reload === true && !globalThis.AraraAgent?.busy) { chrome.runtime.reload(); return { ok: true }; }
     await setStatus({ ok: true, ides: Number.isInteger(reply?.ides) && reply.ides > 0 ? reply.ides : 1 });
+    if (Array.isArray(reply?.active)) {
+      for (const client of reply.active) if (typeof client === 'string') globalThis.AraraAgent?.keepAlive(client);
+    }
+    if (Array.isArray(reply?.finished)) {
+      for (const client of reply.finished) if (typeof client === 'string') void globalThis.AraraAgent?.finish(client);
+    }
     await dispatch(reply?.commands);
     schedule(reply?.commands?.length || Date.now() - started >= 1000 ? 0 : 1000);
     return { ok: true };

@@ -29,13 +29,20 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
   };
   const sendMessage = vi.fn(async (_id: number, message: { type: string }) => message.type === 'agentRun' ? { text: 'clicked' } : undefined);
   const updates = new Set<(...args: any[]) => void>();
+  const activations = new Set<(change: { windowId: number; tabId: number }) => void>();
+  const activate = (id: number) => {
+    const tab = tabs.find(item => item.id === id)!;
+    for (const peer of tabs) if (peer.windowId === tab.windowId) peer.active = peer.id === id;
+    for (const listener of activations) listener({ windowId: tab.windowId, tabId: id });
+  };
   const chrome = {
     runtime: { getURL: (path: string) => `chrome-extension://test/${path}` },
     tabs: {
       query: vi.fn(async (filter: { active?: boolean; windowId?: number }) => tabs.filter(tab => (filter.active === undefined || tab.active === filter.active) && (filter.windowId === undefined || tab.windowId === filter.windowId))),
       get: vi.fn(async (id: number) => { const tab = tabs.find(t => t.id === id); if (!tab) throw new Error('gone'); return { ...tab, index: tabs.filter(peer => peer.windowId === tab.windowId).indexOf(tab) }; }),
-      update: vi.fn(async (id: number, change: { url?: string }) => {
+      update: vi.fn(async (id: number, change: { url?: string; active?: boolean }) => {
         const tab = Object.assign(tabs.find(t => t.id === id)!, change);
+        if (change.active) activate(id);
         if (change.url) for (const update of updates) update(id, { status: 'complete' }, tab);
         return tab;
       }),
@@ -43,7 +50,7 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
       create: vi.fn(async ({ url, active }: { url: string; active: boolean }) => create(url, 9, active)),
       remove: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
       captureVisibleTab: vi.fn(async () => 'data:image/png;base64,AAAA'), sendMessage,
-      onUpdated: { addListener: vi.fn(fn => updates.add(fn)), removeListener: vi.fn(fn => updates.delete(fn)) }, onRemoved: { addListener: vi.fn() }, onActivated: { addListener: vi.fn() },
+      onUpdated: { addListener: vi.fn(fn => updates.add(fn)), removeListener: vi.fn(fn => updates.delete(fn)) }, onRemoved: { addListener: vi.fn() }, onActivated: { addListener: vi.fn(fn => activations.add(fn)), removeListener: vi.fn(fn => activations.delete(fn)) },
     },
     windows: {
       create: vi.fn(async ({ tabId, url }: { tabId?: number; url?: string; focused: boolean; incognito: boolean }) => {
@@ -66,11 +73,265 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
     const scope: Record<string, unknown> = { chrome, URL, fetch, performance, setTimeout, clearTimeout };
     if (firefox) scope.browser = { runtime: { getBrowserInfo: vi.fn() } };
     scope.globalThis = scope;
-    for (const file of ['agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
-    return scope.AraraAgent as { execute(c: unknown): Promise<any>; handle(command: unknown, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string): Promise<void>; busy: boolean; HANDLERS: Record<string, unknown> };
+    for (const file of ['agent-focus.js', 'agent-tabs.js', 'agent-worker.js']) runInNewContext(readFileSync(`extension/${file}`, 'utf8'), scope);
+    return scope.AraraAgent as { execute(c: unknown): Promise<any>; finish(client: string): Promise<void>; keepAlive(client: string): void; handle(command: unknown, report: (id: string, result: unknown) => Promise<unknown>, refusal?: string): Promise<void>; busy: boolean; HANDLERS: Record<string, unknown> };
   };
-  return { updates, agent: load(), restart: load, chrome, sendMessage };
+  return { updates, agent: load(), restart: load, chrome, sendMessage, activate, tabs };
 }
+
+describe('focus in the current window', () => {
+  const extra = (id: number, windowId = 9, active = false) => ({ id, windowId, active, status: 'complete', url: 'https://extra.test/' + id, title: 'Extra' });
+  const select = (f: ReturnType<typeof fixture>, client: string, pageId: number) => f.agent.execute({ action: 'select_page', client, args: { pageId } });
+  const active = (f: ReturnType<typeof fixture>, windowId = 9) => f.tabs.find(tab => tab.windowId === windowId && tab.active)?.id;
+
+  it('keeps the original tab and the queue usable after the browser refuses to activate a tab', async () => {
+    const f = fixture([extra(4)]);
+    await select(f, 'a', 2);
+    await select(f, 'b', 4);
+    f.chrome.tabs.update.mockRejectedValueOnce(new Error('activation refused'));
+    expect(await f.agent.execute({ client: 'a', action: 'type_text' })).toEqual({ error: 'activation refused' });
+    expect(f.chrome.scripting.executeScript).not.toHaveBeenCalled();
+    expect(await f.agent.execute({ client: 'b', action: 'fill' })).toEqual({ text: 'clicked' });
+    expect(active(f)).toBe(4);
+    await f.agent.finish('a');
+    await f.agent.finish('b');
+    expect(active(f)).toBe(1);
+  });
+
+  it('opens an explicit foreground page in the work window without changing the personal window', async () => {
+    const f = fixture();
+    const opened = await f.agent.execute({ client: 'a', action: 'new_page', separateWindow: true, args: { background: false, url: 'https://new.test/' } });
+    expect(opened.text).toContain('* pageId=4');
+    expect(f.chrome.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
+    expect(active(f)).toBe(1);
+    expect(active(f, 10)).toBe(4);
+    expect(f.chrome.windows.create).toHaveBeenCalledWith(expect.objectContaining({ tabId: 4, focused: false }));
+  });
+
+  it('queues entire actions in order, including the first failure, without blocking another window', async () => {
+    const f = fixture([extra(4), extra(5, 12, true)]);
+    await Promise.all([select(f, 'a', 2), select(f, 'b', 4), select(f, 'c', 5)]);
+    const started: number[] = [];
+    const release = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    f.chrome.scripting.executeScript.mockImplementation(async request => {
+      const id = request.target!.tabId!;
+      started.push(id);
+      if (id === 2) {
+        first.resolve();
+        await release.promise;
+        throw new Error('input failed');
+      }
+      return [{ result: { text: 'done' } }];
+    });
+    const run = (client: string) => f.agent.execute({ client, action: 'type_text', args: { text: client } });
+    const a = run('a');
+    await first.promise;
+    const b = run('b');
+    expect(await run('c')).toEqual({ text: 'done' });
+    expect(started).toEqual([2, 5]);
+    expect(active(f)).toBe(2);
+    expect(active(f, 12)).toBe(5);
+    release.resolve();
+    expect(await a).toEqual({ error: 'input failed' });
+    expect(await b).toEqual({ text: 'done' });
+    expect(started).toEqual([2, 5, 4]);
+    expect(active(f)).toBe(4);
+    expect(f.chrome.windows.create).not.toHaveBeenCalled();
+    expect(f.chrome.tabs.move).not.toHaveBeenCalled();
+    await f.agent.finish('a');
+    expect(active(f)).toBe(4);
+    await f.agent.finish('b');
+    expect(active(f)).toBe(1);
+    expect(active(f, 12)).toBe(5);
+    expect(f.chrome.windows.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps a capture exclusive and discards it on manual activation', async () => {
+    const f = fixture([extra(4)]);
+    await select(f, 'a', 2);
+    await select(f, 'b', 4);
+    const start = Promise.withResolvers<void>(), end = Promise.withResolvers<string>();
+    f.chrome.tabs.captureVisibleTab.mockImplementation(async () => { start.resolve(); return end.promise; });
+    const capture = f.agent.execute({ client: 'a', action: 'take_screenshot' });
+    await start.promise;
+    const fill = f.agent.execute({ client: 'b', action: 'fill' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(f.chrome.scripting.executeScript).not.toHaveBeenCalled();
+    f.activate(3);
+    end.resolve('data:image/png;base64,AAAA');
+    expect((await capture).error).toMatch(/active tab changed/);
+    await fill;
+    await f.agent.finish('a');
+    await f.agent.finish('b');
+    expect(active(f)).toBe(3);
+  });
+
+  it.each(['switch', 'switch back', 'close', 'move'])('does not restore after a user change (%s)', async change => {
+    const f = fixture();
+    await select(f, 'a', 2);
+    await f.agent.execute({ client: 'a', action: 'type_text', args: { separateWindow: true } });
+    expect(active(f)).toBe(2);
+    if (change === 'close') f.tabs.splice(0, 1);
+    if (change === 'move') f.tabs[0].windowId = 12;
+    if (change.startsWith('switch')) f.activate(3);
+    if (change === 'switch back') f.activate(2);
+    await f.agent.finish('a');
+    expect(f.chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(2, { active: true });
+    expect(active(f)).toBe(change === 'switch' ? 3 : 2);
+  });
+
+  it('rejects a capture even if the user switches back before the image arrives', async () => {
+    const f = fixture();
+    await select(f, 'a', 2);
+    f.chrome.tabs.captureVisibleTab.mockImplementationOnce(async () => {
+      f.activate(3);
+      f.activate(2);
+      return 'data:image/png;base64,AAAA';
+    });
+    const result = await f.agent.execute({ client: 'a', action: 'take_screenshot' });
+    expect(result.error).toMatch(/active tab changed/);
+    expect(result.images).toBeUndefined();
+    await f.agent.finish('a');
+    expect(active(f)).toBe(2);
+  });
+
+  it('gives the original tab back before moving the active work tab out of its window', async () => {
+    const f = fixture();
+    await select(f, 'a', 2);
+    await f.agent.execute({ client: 'a', action: 'fill' });
+    expect(active(f)).toBe(2);
+    const result = await f.agent.execute({ client: 'a', action: 'fill', separateWindow: true });
+    expect(result.error).toBeUndefined();
+    expect((await f.chrome.tabs.get(2)).windowId).not.toBe(9);
+    expect(active(f)).toBe(1);
+    await f.agent.finish('a');
+    expect(active(f)).toBe(1);
+  });
+
+  it('remembers the end of a turn that is still queued for focus', async () => {
+    const f = fixture([extra(4)]);
+    await select(f, 'a', 2);
+    await select(f, 'b', 4);
+    const start = Promise.withResolvers<void>(), end = Promise.withResolvers<void>();
+    f.chrome.scripting.executeScript.mockImplementationOnce(async () => {
+      start.resolve();
+      await end.promise;
+      return [{ result: { text: 'done' } }];
+    });
+    const first = f.agent.execute({ client: 'a', action: 'fill' });
+    await start.promise;
+    const queued = f.agent.execute({ client: 'b', action: 'fill' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const finished = f.agent.finish('b');
+    end.resolve();
+    await Promise.all([first, queued, finished]);
+    await f.agent.finish('a');
+    expect(active(f)).toBe(1);
+  });
+
+  it('brings only the selected work tab back when switching to the current window', async () => {
+    const f = fixture([extra(4)]);
+    await select(f, 'a', 2);
+    await select(f, 'b', 4);
+    await f.agent.execute({ client: 'a', action: 'read', separateWindow: true });
+    await f.agent.execute({ client: 'b', action: 'read', separateWindow: true });
+    expect((await f.chrome.tabs.get(2)).windowId).not.toBe(9);
+    expect((await f.agent.execute({ client: 'a', action: 'fill' })).error).toBeUndefined();
+    expect((await f.chrome.tabs.get(2)).windowId).toBe(9);
+    expect((await f.chrome.tabs.get(4)).windowId).not.toBe(9);
+    expect(active(f)).toBe(2);
+    await f.agent.finish('a');
+    expect(active(f)).toBe(1);
+    expect(f.chrome.tabs.move).toHaveBeenCalledOnce();
+  });
+
+  it('returns to the user before closing a focused AI tab and waits for its last input', async () => {
+    const f = fixture();
+    const client = 'a';
+    await f.agent.execute({ action: 'new_page', client, args: { url: 'https://new.test/', background: false } });
+    const pageId = active(f);
+    const started = Promise.withResolvers<void>(), done = Promise.withResolvers<void>();
+    f.chrome.scripting.executeScript.mockImplementationOnce(async () => {
+      started.resolve();
+      await done.promise;
+      return [{ result: { text: 'ready' } }];
+    });
+    const input = f.agent.execute({ action: 'fill', client });
+    await started.promise;
+    const close = f.agent.execute({ action: 'close_page', client, args: { pageId } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(f.chrome.tabs.remove).not.toHaveBeenCalled();
+    done.resolve();
+    await Promise.all([input, close]);
+    expect(f.chrome.tabs.remove).toHaveBeenCalledWith(pageId);
+    expect(active(f)).toBe(1);
+  });
+
+  it('keeps waits and page inspection logs out of the typing queue', async () => {
+    const f = fixture([extra(4)]);
+    await select(f, 'a', 2);
+    await select(f, 'b', 4);
+    const start = Promise.withResolvers<void>(), end = Promise.withResolvers<void>();
+    f.chrome.scripting.executeScript.mockImplementationOnce(async () => {
+      start.resolve();
+      await end.promise;
+      return [{ result: { text: 'ready' } }];
+    });
+    const waiting = f.agent.execute({ client: 'a', action: 'wait_for' });
+    await start.promise;
+    expect(active(f)).toBe(1);
+    expect((await f.agent.execute({ client: 'b', action: 'fill' })).text).toBe('clicked');
+    await f.agent.execute({ client: 'a', action: 'list_console_messages' });
+    expect(active(f)).toBe(4);
+    end.resolve();
+    expect((await waiting).text).toBe('ready');
+    await f.agent.finish('b');
+    expect(active(f)).toBe(1);
+  });
+
+  it('keeps focus through long turns and expires each missing client independently', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture([extra(4)]);
+      await select(f, 'a', 2);
+      await select(f, 'b', 4);
+      await f.agent.handle({ id: 'first', client: 'a', action: 'fill' }, async () => {});
+      await f.agent.handle({ id: 'next', client: 'b', action: 'fill' }, async () => {});
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(8000);
+        f.agent.keepAlive('b');
+        expect(active(f)).toBe(4);
+      }
+      await f.agent.finish('b');
+      expect(active(f)).toBe(1);
+      await f.agent.handle({ id: 'last', client: 'a', action: 'fill' }, async () => {});
+      await vi.advanceTimersByTimeAsync(8000);
+      f.agent.keepAlive('a');
+      await vi.advanceTimersByTimeAsync(14999);
+      expect(active(f)).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(active(f)).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('restores explicit foreground creation and keeps other windows independent on inactivity', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture([extra(4, 12, true), extra(5, 12)]);
+      await f.agent.handle({ id: 'one', client: 'a', action: 'new_page', args: { background: false } }, async () => {});
+      expect(active(f)).toBe(6);
+      await vi.advanceTimersByTimeAsync(10000);
+      await select(f, 'b', 5);
+      await f.agent.handle({ id: 'two', client: 'b', action: 'fill' }, async () => {});
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(active(f)).toBe(1);
+      expect(active(f, 12)).toBe(5);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(active(f, 12)).toBe(4);
+    } finally { vi.useRealTimers(); }
+  });
+});
 
 describe('agent in the user browser', () => {
   it('serializes simultaneous Firefox work window creation and retains each selection after restart', async () => {
@@ -78,7 +339,7 @@ describe('agent in the user browser', () => {
     const agent = f.restart(true);
     const clients = ['first', 'second'];
     await Promise.all(clients.map((client, index) => agent.execute({ client, action: 'select_page', args: { pageId: index + 1 } })));
-    const results = await Promise.all(clients.map(client => agent.execute({ client, action: 'read' })));
+    const results = await Promise.all(clients.map(client => agent.execute({ client, separateWindow: true, action: 'read' })));
     expect(results).toEqual([{ text: 'clicked' }, { text: 'clicked' }]);
     expect(f.chrome.windows.create).toHaveBeenCalledOnce();
     expect(f.chrome.tabs.move).toHaveBeenCalledOnce();
@@ -93,7 +354,7 @@ describe('agent in the user browser', () => {
     try {
       const f = fixture();
       await f.agent.execute({ action: 'select_page', args: { pageId: 2 } });
-      await f.agent.handle({ id: 'read', action: 'read' }, async () => {});
+      await f.agent.handle({ id: 'read', separateWindow: true, action: 'read' }, async () => {});
       expect((await f.chrome.tabs.get(2)).windowId).not.toBe(9);
       await vi.advanceTimersByTimeAsync(15000);
       expect(f.chrome.tabs.move).toHaveBeenCalledWith(2, { windowId: 9, index: 1 });
@@ -135,7 +396,7 @@ describe('agent in the user browser', () => {
   });
   it('moves a personal tab by ID and sends the cursor only to that tab', async () => {
     const f = fixture();
-    expect(await f.agent.execute({ action: 'click', args: { uid: 'u1' } })).toEqual({ text: 'clicked' });
+    expect(await f.agent.execute({ separateWindow: true, action: 'click', args: { uid: 'u1' } })).toEqual({ text: 'clicked' });
     expect(f.chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 1, frameIds: [0] }, world: 'ISOLATED', args: ['click', { uid: 'u1' }] }));
     expect(f.chrome.windows.create).toHaveBeenCalledWith({ focused: false, incognito: false, tabId: 1 });
     expect(await f.chrome.tabs.get(1)).toMatchObject({ windowId: 10, active: true });
@@ -176,12 +437,12 @@ describe('agent in the user browser', () => {
   it('manages tabs, screenshots, scripts and devices like the native browser', async () => {
     const f = fixture();
     expect((await f.agent.execute({ action: 'list_pages' })).text).toContain('pageId=2 Other');
-    expect((await f.agent.execute({ action: 'navigate_page', args: { url: 'https://arara.dev/' } })).text).toContain('url: https://arara.dev/');
-    expect((await f.agent.execute({ action: 'navigate_page', args: { url: 'file:///etc/passwd' } })).error).toMatch(/http/);
+    expect((await f.agent.execute({ separateWindow: true, action: 'navigate_page', args: { url: 'https://arara.dev/' } })).text).toContain('url: https://arara.dev/');
+    expect((await f.agent.execute({ separateWindow: true, action: 'navigate_page', args: { url: 'file:///etc/passwd' } })).error).toMatch(/http/);
     expect((await f.agent.execute({ action: 'select_page', args: { pageId: 2 } })).text).toContain('* pageId=2');
-    expect((await f.agent.execute({ action: 'take_screenshot' })).images).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
-    expect(await f.agent.execute({ action: 'evaluate_script', args: { function: '() => 42' } })).toEqual({ text: '42' });
-    await f.agent.execute({ action: 'set_device', args: { device: 'mobile' } });
+    expect((await f.agent.execute({ separateWindow: true, action: 'take_screenshot' })).images).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
+    expect(await f.agent.execute({ separateWindow: true, action: 'evaluate_script', args: { function: '() => 42' } })).toEqual({ text: '42' });
+    await f.agent.execute({ separateWindow: true, action: 'set_device', args: { device: 'mobile' } });
     expect(f.chrome.windows.update).toHaveBeenCalledWith(11, { width: 375, height: 667, state: 'normal' });
     expect((await f.agent.execute({ action: 'new_page', args: { url: 'https://new.test/' } })).text).toContain('* pageId=4');
     expect((await f.agent.execute({ action: 'nope' })).error).toMatch(/Unknown action/);
@@ -197,9 +458,9 @@ describe('agent in the user browser', () => {
     expect(f.chrome.tabs.create).toHaveBeenCalledWith({ url: 'https://new.test/', active: false });
     expect(f.chrome.windows.create).not.toHaveBeenCalled();
     expect(f.sendMessage).not.toHaveBeenCalled();
-    await f.restart().execute({ action: 'take_snapshot' });
+    await f.restart().execute({ separateWindow: true, action: 'take_snapshot' });
     expect(f.chrome.windows.create).toHaveBeenCalledExactlyOnceWith({ tabId: 4, focused: false, incognito: false });
-    await f.restart().execute({ action: 'click', args: { uid: 'u1' } });
+    await f.restart().execute({ separateWindow: true, action: 'click', args: { uid: 'u1' } });
     expect(f.chrome.windows.create).toHaveBeenCalledOnce();
     expect(f.chrome.scripting.executeScript.mock.calls.map(([request]) => request.target?.tabId)).toEqual([4, 4]);
   });
@@ -211,7 +472,7 @@ describe('agent in the user browser', () => {
     expect((await f.agent.execute({ action: 'close_page' })).error).toMatch(/tabs opened by the agent/);
     expect(f.chrome.tabs.remove).not.toHaveBeenCalled();
     f.chrome.windows.create.mockRejectedValueOnce(new Error('Window unavailable'));
-    expect(await f.agent.execute({ action: 'click' })).toEqual({ text: 'clicked' });
+    expect(await f.agent.execute({ separateWindow: true, action: 'click' })).toEqual({ text: 'clicked' });
     expect(await f.chrome.tabs.get(2)).toMatchObject({ windowId: 9 });
     expect(f.chrome.tabs.create).not.toHaveBeenCalled();
     expect(f.chrome.scripting.executeScript.mock.calls[0][0].target?.tabId).toBe(2);
@@ -219,10 +480,10 @@ describe('agent in the user browser', () => {
   it('keeps the last tab in its window and never gives the agent ownership of a moved personal tab', async () => {
     const f = fixture([{ id: 7, windowId: 12, active: true, status: 'complete', url: 'https://single.test/', title: 'Single' }]);
     await f.agent.execute({ action: 'select_page', args: { pageId: 7 } });
-    expect(await f.agent.execute({ action: 'click' })).toEqual({ text: 'clicked' });
+    expect(await f.agent.execute({ separateWindow: true, action: 'click' })).toEqual({ text: 'clicked' });
     expect(f.chrome.windows.create).not.toHaveBeenCalled();
     await f.agent.execute({ action: 'select_page', args: { pageId: 1 } });
-    await f.agent.execute({ action: 'read' });
+    await f.agent.execute({ separateWindow: true, action: 'read' });
     expect(f.chrome.windows.create).toHaveBeenCalledWith(expect.objectContaining({ tabId: 1 }));
     expect((await f.agent.execute({ action: 'close_page' })).error).toMatch(/tabs opened by the agent/);
     expect(f.chrome.tabs.remove).not.toHaveBeenCalled();

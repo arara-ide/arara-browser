@@ -46,11 +46,11 @@ try {
   await first.bringToFront();
   await worker.evaluate(port => chrome.storage.local.set({ hubPorts: [port] }), idePort);
   let sequence = 0;
-  const run = (action, args = {}, reveal = false) => new Promise((resolve, reject) => {
+  const run = (action, args = {}, reveal = false, client = 'test', separateWindow = true) => new Promise((resolve, reject) => {
     const id = `c${++sequence}`;
     const timer = setTimeout(() => { results.delete(id); reject(new Error(`Agent action timed out: ${action}`)); }, 15000);
     results.set(id, result => { clearTimeout(timer); results.delete(id); resolve(result); });
-    queue.push({ id, client: 'test', action, args, reveal });
+    queue.push({ id, client, action, args, reveal, separateWindow });
   });
   const selectedFrom = pages => Number(/^\* pageId=(\d+)/m.exec(pages)?.[1]);
   const idFor = page => worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, page.url());
@@ -73,6 +73,51 @@ try {
     assert.equal(await worker.evaluate(async id => (await chrome.windows.get(id)).id, original.windowId), original.windowId);
     return { work: page, workId, result };
   };
+  const checkSharedWindow = async () => {
+    const userId = await idFor(first);
+    const shared = (client, action, args) => run(action, args, false, client, false);
+    const finish = client => worker.evaluate(value => globalThis.AraraAgent.finish(value), client);
+    const activate = tabId => worker.evaluate(id => chrome.tabs.update(id, { active: true }), tabId);
+    const state = tabId => worker.evaluate(id => chrome.tabs.get(id), tabId);
+    const clients = ['left', 'right'];
+    const pages = await Promise.all(clients.map(async client => {
+      const page = await context.newPage();
+      await page.goto(`${url}?shared-${client}`);
+      await page.evaluate(() => {
+        const input = document.querySelector('#name');
+        input.addEventListener('focus', () => { window.started = Date.now(); });
+        input.addEventListener('input', () => { window.typed = Date.now(); });
+      });
+      const pageId = await idFor(page);
+      await shared(client, 'select_page', { pageId });
+      return { client, pageId, page };
+    }));
+    const { windowId } = await activate(userId);
+    const fills = await Promise.all(clients.map(client => shared(client, 'fill', { selector: '#name', value: client })));
+    for (const result of fills) assert.ok(!result.error, result.error);
+    const intervals = [];
+    for (const { page, pageId, client } of pages) {
+      assert.equal((await state(pageId)).windowId, windowId);
+      assert.equal(await page.locator('#name').inputValue(), client);
+      intervals.push(await page.evaluate(() => [window.started, window.typed]));
+    }
+    intervals.sort((a, b) => a[0] - b[0]);
+    assert.ok(intervals[0][1] <= intervals[1][0], 'the second field only receives focus after the first finishes typing');
+    await finish('left');
+    assert.equal((await state(userId)).active, false, 'the second conversation still uses this window');
+    await finish('right');
+    assert.equal((await state(userId)).active, true, 'finishing restores the original tab');
+    await shared('left', 'take_snapshot');
+    assert.equal((await state(pages[0].pageId)).active, true);
+    await activate(pages[1].pageId);
+    await activate(pages[0].pageId);
+    await finish('left');
+    assert.equal((await state(pages[0].pageId)).active, true, 'manual switching cancels restoration even when the user switches back');
+    await activate(userId);
+    await Promise.all(pages.map(({ page }) => page.close()));
+    console.log('Same-window typing queue, task completion and manual focus: PASS');
+  };
+  await checkSharedWindow();
   const originalForm = first;
   await originalForm.locator('#name').fill('Personal draft');
   const originalNested = await context.newPage(); await originalNested.goto(`${url}nested`);

@@ -1,6 +1,6 @@
 # Arara Browser
 
-Extensão Manifest V3, open source (MIT), que conecta seu navegador ao Arara Code. Ao mencionar **Meu navegador** no Arara Code ou no Arara Bot, a IA trabalha em janelas separadas, com um aviso na aba controlada e o cursor visível. As janelas de trabalho abrem em segundo plano. No Firefox, as conversas compartilham uma janela por modo de privacidade e mantêm a seleção de abas independente.
+Extensão Manifest V3, open source (MIT), que conecta seu navegador ao Arara Code. Ao usar **Meu navegador**, a IA trabalha na janela da aba escolhida, com um aviso e o cursor visível. Cada conversa mantém sua própria seleção.
 
 A partir da 0.4.0 a extensão conecta sozinha ao Arara Code aberto, sem código, e funciona em qualquer site. A integração dedicada ao ChatGPT foi removida.
 
@@ -108,6 +108,14 @@ Também é possível baixar o ZIP em [Releases](https://github.com/arara-ide/ara
 No Firefox 128 ou superior, use **Baixar para Firefox** na mesma aba: a IDE baixa `arara-browser-<versão>.xpi` e confere o SHA-256. Todo build gera esse arquivo (Artifact da `development` e release da `main`). Enquanto a extensão está em teste, o arquivo não é assinado pela Mozilla, e o Firefox normal só aceita como extensão temporária: abra `about:debugging#/runtime/this-firefox`, clique em **Carregar extensão temporária…** e escolha o `.xpi`. Ela some quando o Firefox fecha. No Firefox Developer Edition ou Nightly dá para instalar de vez arrastando o arquivo, depois de mudar `xpinstall.signatures.required` para `false` em `about:config`. Se o repositório tiver `AMO_JWT_ISSUER` e `AMO_JWT_SECRET`, o CI assina o arquivo (canal unlisted da Mozilla, sem listagem na loja), publica `updates.json`, e aí basta arrastar o arquivo para o Firefox e ele se atualiza sozinho. Se o Firefox não conceder o acesso às páginas, abra o popup e clique em **Permitir todos os sites**. Para desenvolver, `about:debugging#/runtime/this-firefox` → **Carregar extensão temporária…** continua funcionando.
 
 Com o Arara Code aberto, a extensão conecta sozinha, sem código: ela procura o Arara Code nas portas locais 47317 a 47321 e confirma que é ele antes de conectar. Todas as janelas do Arara Code usam a mesma conexão, e vários navegadores podem ficar conectados ao mesmo tempo. O popup mostra **Conectado** ou que está procurando o Arara Code.
+
+## Abas e janelas
+
+Por padrão, **Usar uma janela separada** fica desligado em **Configurações › Arara Suíte › Arara Browser › Abas e janelas**. Você também pode pedir à IA que altere essa preferência. A mudança vale para as próximas ações.
+
+Na mesma janela, cada ação que precisa de foco aguarda a anterior terminar. As outras janelas e os outros navegadores seguem em paralelo. Quando a última conversa termina, a extensão volta à aba que estava ativa antes da primeira ação. Se você trocar de aba durante a tarefa, a extensão respeita sua escolha. Sem aviso de conclusão, o retorno acontece após 15 segundos de inatividade.
+
+Ao ativar a opção, a extensão move as abas para janelas de trabalho em segundo plano quando possível. No Firefox, as conversas compartilham uma janela de trabalho por modo de privacidade. Após 15 segundos de inatividade, as abas voltam à posição anterior se a janela de origem ainda existir.
 
 ## Meu navegador para a IA
 
