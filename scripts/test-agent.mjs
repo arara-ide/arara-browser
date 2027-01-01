@@ -468,6 +468,16 @@ try {
   await control('forward', { frame: (await frame()).frame });
   assert.equal(viewport.url(), url + 'nested');
   const opened = JSON.parse((await control('open', { url: url + '?created' })).text);
+  const untouched = async (op, extra = {}, succeeds = true) => {
+    const { frame } = JSON.parse((await control('frame', { pageId: opened.id })).text);
+    const result = await run('view_page', { op, pageId: opened.id, frame, ...extra }, false, 'touch', false);
+    assert.equal(!result.error, succeeds, result.error);
+    return worker.evaluate(async id => (await chrome.tabs.get(id)).url, opened.id);
+  };
+  await untouched('navigate', { url: url + 'nested' });
+  assert.equal(await untouched('back'), url + '?created', 'back works on a page without user activation');
+  assert.equal(await untouched('back', {}, false), url + '?created');
+  assert.equal(await untouched('forward'), url + 'nested');
   await control('close', { pageId: opened.id });
   assert.equal(await worker.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), opened.id), false);
   console.log('Touch viewport, history, nested scroll, stale page guard and tab ownership: PASS');

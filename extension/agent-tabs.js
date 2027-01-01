@@ -215,25 +215,29 @@
     if (!history && !httpUrl(url)) throw new Error('navigate_page needs an http(s) url.');
     return workTab(options, async tab => {
       if (targetId !== undefined) await runInTab(tab.id, 'viewport', { op: 'verify', frame: args.frame });
+      const traverse = targetId !== undefined && ['back', 'forward'].includes(args.type);
       const after = await followNavigation(tab.id, () => {
+        if (traverse) return chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [args.type], func: direction => { history[direction](); } });
         if (args.type === 'back') return chrome.tabs.goBack(tab.id);
         if (args.type === 'forward') return chrome.tabs.goForward(tab.id);
         if (args.type === 'reload') return chrome.tabs.reload(tab.id);
         return chrome.tabs.update(tab.id, { url });
-      });
+      }, { traverse });
       return `url: ${after.url}\ntitle: ${after.title}`;
     }, { requiresPage: history, targetId, passive: targetId !== undefined });
   }
-  async function followNavigation(tabId, perform, click = false) {
+  const HISTORY_START_MS = 1500;
+  async function followNavigation(tabId, perform, { click = false, traverse = false } = {}) {
     const before = await chrome.tabs.get(tabId);
-    let loading = false, finished, timer;
+    let loading = false, moved = false, finished, timer, idle;
     const complete = new Promise(resolve => { finished = resolve; });
     const listener = (id, change, current) => {
       if (id !== tabId) return;
       if (change.status === 'loading') loading = true;
+      if (loading || change.url) moved = true;
       if (current.status !== 'complete' || !pageAllowed(current.url) || current.pendingUrl) return;
       if (change.status === 'complete' && (loading || current.url !== before.url)) finished(current);
-      if (change.url && !loading && current.url !== before.url && (click || current.url.split('#')[0] === before.url.split('#')[0])) finished(current);
+      if (change.url && !loading && current.url !== before.url && (click || traverse || current.url.split('#')[0] === before.url.split('#')[0])) finished(current);
     };
     chrome.tabs.onUpdated.addListener(listener);
     try {
@@ -241,11 +245,13 @@
       if (click && !loading && !result?.navigation) return result;
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('Navigation timed out. Check the tab before continuing.')), 30000);
+        if (traverse) idle = setTimeout(() => { if (!moved) reject(new Error('There is no page in this direction.')); }, HISTORY_START_MS);
       });
       const after = await Promise.race([complete, timeout]);
       return click ? `click done.\nurl: ${after.url}\ntitle: ${after.title}` : after;
     } finally {
       clearTimeout(timer);
+      clearTimeout(idle);
       chrome.tabs.onUpdated.removeListener(listener);
     }
   }
@@ -314,7 +320,7 @@
     return workTab(options, async tab => {
       if (op !== 'frame' && op !== 'watch') {
         const perform = () => runInTab(tab.id, 'viewport', args);
-        if (op === 'tap') await followNavigation(tab.id, perform, true);
+        if (op === 'tap') await followNavigation(tab.id, perform, { click: true });
         else await perform();
         return '';
       }
@@ -345,7 +351,7 @@
     const outcome = result?.result ?? {}, clicks = Array.isArray(outcome.clicks) ? outcome.clicks : [];
     let replay = '';
     if (clicks.length) {
-      replay = await followNavigation(tab.id, () => runInTab(tab.id, 'click', { elements: clicks.map(selector => ({ selector })), marked: true }), true).then(text => text.split('\n')[0], error => `Clicks: ${error.message}`);
+      replay = await followNavigation(tab.id, () => runInTab(tab.id, 'click', { elements: clicks.map(selector => ({ selector })), marked: true }), { click: true }).then(text => text.split('\n')[0], error => `Clicks: ${error.message}`);
       replay = `\nThe script's clicks were made afterwards by the cursor, one by one: ${replay}`;
     }
     if (outcome.error) throw new Error(outcome.error + replay);
@@ -385,7 +391,7 @@
   function inPage(action, args, options) {
     return workTab(options, tab => {
       const perform = () => runInTab(tab.id, action, args);
-      return action === 'click' ? followNavigation(tab.id, perform, true) : perform();
+      return action === 'click' ? followNavigation(tab.id, perform, { click: true }) : perform();
     }, { passive: options.passive });
   }
   async function readCookies(url, hostname) {

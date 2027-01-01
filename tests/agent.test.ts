@@ -125,6 +125,30 @@ describe('web tab viewport', () => {
     expect(f.chrome.scripting.executeScript).not.toHaveBeenCalled();
     expect(f.tabs[0].active).toBe(true);
   });
+  it('walks the page history on the phone and reports when there is no page in that direction', async () => {
+    const f = fixture();
+    const go = (op: string) => f.agent.execute({ client: 'phone', action: 'view_page', args: { op, pageId: 1, frame: 'one' } });
+    const directions: unknown[] = [];
+    let moves = true;
+    f.chrome.scripting.executeScript.mockImplementation(async (request: { args?: unknown[] }) => {
+      const direction = request.args?.[0];
+      if (direction !== 'back' && direction !== 'forward') return [{ result: { text: '' } }] as never;
+      directions.push(direction);
+      if (moves) await f.chrome.tabs.update(1, { url: 'https://example.com/' + direction });
+      return [];
+    });
+    vi.useFakeTimers();
+    try {
+      expect(await go('back')).not.toHaveProperty('error');
+      expect(await go('forward')).not.toHaveProperty('error');
+      moves = false;
+      const pending = go('back');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await pending).toHaveProperty('error');
+      expect(directions).toEqual(['back', 'forward', 'back']);
+      expect(f.chrome.tabs.goBack).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
   it('captures the chosen tab as JPEG and stops watching when the user switches tabs', async () => {
     const f = fixture();
     f.chrome.tabs.captureVisibleTab.mockResolvedValue('data:image/jpeg;base64,AAAA');
