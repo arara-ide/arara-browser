@@ -100,7 +100,49 @@
     const rest = total - done;
     return { last, text: total === 1 ? '' : rest ? `Clicked ${done} of ${total}; call click again for the remaining ${rest}.` : `Clicked ${done} elements, one by one.` };
   }
+  let viewport;
+  async function interact(args) {
+    const { op } = args;
+    const bounds = () => JSON.stringify([location.href, innerWidth, innerHeight, scrollX, scrollY]);
+    const field = document.activeElement;
+    const editable = field && !field.readOnly && input.typable(field) && input.enabled(field);
+    if (op === 'frame') {
+      const frame = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      viewport = { frame, bounds: bounds(), field, fieldType: field?.type };
+      return { frame, editable: !!editable, password: !!editable && field.type === 'password' };
+    }
+    const current = viewport;
+    viewport = undefined;
+    if (!current || current.frame !== args.frame || current.bounds !== bounds() || document.hidden) throw new Error('The viewport changed.');
+    if (op === 'verify') return '';
+    if (op === 'fill' || op === 'key') {
+      if (current.field !== field || current.fieldType !== field?.type) throw new Error('Focus changed.');
+      if (op === 'fill' && editable && typeof args.text === 'string' && args.text.length <= 2048) await input.fill(field, args.text);
+      else if (op === 'key' && ['Enter', 'Escape', 'PageUp', 'PageDown'].includes(args.key)) await input.key(args.key);
+      else throw new Error('Invalid input.');
+      return '';
+    }
+    if (![args.x, args.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) throw new Error('Invalid point.');
+    const x = Math.min(innerWidth - 1, args.x * innerWidth), y = Math.min(innerHeight - 1, args.y * innerHeight);
+    const hit = () => document.elementFromPoint(x, y);
+    const target = hit();
+    if (!target || cursor?.owns(target)) throw new Error('Point is unavailable.');
+    if (op === 'scroll' && Number.isFinite(args.delta) && args.delta && Math.abs(args.delta) <= 3) {
+      await input.scroll(target, { direction: args.delta < 0 ? 'up' : 'down', amount: Math.max(1, Math.abs(args.delta) * innerHeight) });
+      return '';
+    }
+    const button = target.closest('a[href],button,input,textarea,select,[role="button"]') ?? target;
+    if (op !== 'tap' || !input.enabled(button) || typeof button.click !== 'function' || button.type === 'file') throw new Error('Point is not interactive.');
+    await cursor?.moveTo(x, y);
+    await cursor?.press();
+    if (document.hidden || target !== hit() || !target.isConnected || current.bounds !== bounds()) throw new Error('Point changed.');
+    button.focus({ preventScroll: true });
+    input.click(button, x, y);
+    if (button.matches('a[href]') && /^https?:$/.test(button.protocol) && !button.download && (!button.target || button.target === '_self')) return { navigation: true };
+    return '';
+  }
   async function run(action, args = {}) {
+    if (action === 'viewport') return interact(args);
     if (action === 'click') {
       const { last, text, navigation } = await clickAll(args);
       if (navigation) return { navigation };

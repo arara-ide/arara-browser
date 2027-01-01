@@ -393,7 +393,7 @@ try {
   await nested.emulateMedia({ reducedMotion: 'no-preference' });
   await inspector.detach();
   const returnPage = await context.newPage();
-  await returnPage.goto(url);
+  await returnPage.goto(url + '?restore');
   const returnId = await idFor(returnPage);
   const origin = await worker.evaluate(id => chrome.tabs.get(id), returnId);
   await context.newPage();
@@ -415,6 +415,62 @@ try {
   assert.equal((await worker.evaluate(id => chrome.tabs.get(id), beforeReturn.activeId)).active, true);
   assert.equal(await worker.evaluate(async () => (await chrome.windows.getLastFocused()).id), beforeReturn.focusedId);
   console.log('Idle tab returned to its original index without stealing focus: PASS');
+  const viewport = await context.newPage();
+  await viewport.goto(url + '?viewport');
+  const pageId = await idFor(viewport);
+  const tabs = JSON.parse((await run('list_pages', { format: 'tabs' }, false, 'touch', false)).text);
+  assert.ok(tabs.some(tab => tab.id === pageId && !tab.closable && tab.title === 'Form'));
+  const control = async (op, args = {}) => {
+    const result = await run('view_page', { pageId, op, ...args }, false, 'touch', false);
+    assert.ok(!result.error, result.error);
+    return result;
+  };
+  const frame = async () => {
+    const response = await control('frame');
+    assert.equal(response.images[0].mimeType, 'image/jpeg');
+    assert.ok(response.images[0].data.startsWith('/9j/'));
+    const state = JSON.parse(response.text);
+    assert.equal(state.id, pageId);
+    return state;
+  };
+  const tap = async selector => {
+    const point = await viewport.locator(selector).evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return { x: (rect.left + rect.width / 2) / innerWidth, y: (rect.top + rect.height / 2) / innerHeight };
+    });
+    await control('tap', { ...point, frame: (await frame()).frame });
+  };
+  await tap('#name');
+  const fieldFrame = await frame();
+  assert.equal(fieldFrame.editable, true);
+  const name = viewport.locator('#name');
+  await name.evaluate(field => { field.type = 'password'; });
+  const password = await frame();
+  assert.equal(password.password, true);
+  await name.evaluate(field => { field.type = 'text'; });
+  const changedField = await run('view_page', { op: 'fill', pageId, frame: password.frame, text: 'fixture' }, false, 'touch', false);
+  assert.ok(changedField.error);
+  assert.equal(await name.inputValue(), '');
+  await control('fill', { frame: (await frame()).frame, text: 'Mobile' });
+  await tap('#go');
+  assert.equal(await viewport.locator('#out').textContent(), 'Hello Mobile');
+  const stale = (await frame()).frame;
+  await control('navigate', { frame: stale, url: url + 'nested' });
+  const oldNavigation = await run('view_page', { op: 'back', pageId, frame: stale }, false, 'touch', false);
+  assert.ok(oldNavigation.error);
+  assert.equal(viewport.url(), url + 'nested');
+  const oldTap = await run('view_page', { op: 'tap', pageId, x: 0.5, y: 0.5, frame: stale }, false, 'touch', false);
+  assert.ok(oldTap.error);
+  await control('scroll', { x: 0.5, y: 0.5, delta: 0.8, frame: (await frame()).frame });
+  assert.ok(await viewport.locator('main').evaluate(element => element.scrollTop > 0));
+  await control('back', { frame: (await frame()).frame });
+  assert.equal(viewport.url(), url + '?viewport');
+  await control('forward', { frame: (await frame()).frame });
+  assert.equal(viewport.url(), url + 'nested');
+  const opened = JSON.parse((await control('open', { url: url + '?created' })).text);
+  await control('close', { pageId: opened.id });
+  assert.equal(await worker.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), opened.id), false);
+  console.log('Touch viewport, history, nested scroll, stale page guard and tab ownership: PASS');
   console.log(`Agent in separate background windows (snapshot, fill, click, read, console, script, screenshot, nested viewport scroll, PageUp/PageDown/Home/End, screenshot pixels after scroll, cursor limited to work tabs, idle cursor parks, user drafts preserved, smooth scroll before click, fill waits 500 ms after focus with smooth scroll, several clicks one by one with scroll, script clicks through the cursor, read with smooth scroll and cursor chase, zoom-aware size, notice design, animation, click and keyboard): PASS (Chromium ${context.browser()?.version() ?? ''})`);
 } finally {
   await context.close(); site.closeAllConnections(); ide.closeAllConnections(); site.close(); ide.close();

@@ -159,5 +159,5 @@
     }
     throw new Error('Timed out waiting.');
   }
-  globalThis.AraraInput = { enabled, delay, fill, click, hover, key, type, scroll, waitFor, typingStep, CHARS_PER_MINUTE, FOCUS_BEFORE_TYPING_MS };
+  globalThis.AraraInput = { enabled, delay, fill, click, hover, key, type, typable, scroll, waitFor, typingStep, CHARS_PER_MINUTE, FOCUS_BEFORE_TYPING_MS };
 })();

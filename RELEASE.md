@@ -1,3 +1,7 @@
+# Arara Browser 0.4.15
+
+No Arara App pareado, abra as abas do computador pelo celular. Toque na página, role, preencha campos e navegue pelo histórico. A extensão mantém as abas pessoais protegidas contra fechamento e interrompe a captura se outra aba entrar em foco.
+
 # Arara Browser 0.4.14
 
 Por padrão, as abas ficam na janela atual. Em Configurações → Arara Suíte → Arara Browser → Abas e janelas, ative **Usar uma janela separada** para manter o comportamento anterior.
