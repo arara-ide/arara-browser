@@ -79,6 +79,92 @@ function fixture(extraTabs: Array<{ id: number; windowId: number; active: boolea
   return { updates, agent: load(), restart: load, chrome, sendMessage, activate, tabs };
 }
 
+describe('web tab viewport', () => {
+  it('lists only regular web tabs and keeps personal tabs protected', async () => {
+    const f = fixture();
+    f.tabs[0].title = 'Title — pageId=999';
+    const list = async () => JSON.parse((await f.agent.execute({ action: 'list_pages', args: { format: 'tabs' } })).text);
+    expect(await list()).toEqual([
+      { id: 1, title: f.tabs[0].title, url: f.tabs[0].url, active: true, closable: false },
+      { id: 2, title: 'Other', url: f.tabs[1].url, active: false, closable: false },
+    ]);
+    const open = await f.agent.execute({ action: 'view_page', args: { op: 'open', url: 'https://test.example/' } });
+    expect(JSON.parse(open.text)).toEqual({ id: 4 });
+    expect((await list())[2]).toMatchObject({ id: 4, closable: true });
+    const close = (pageId: number) => f.agent.execute({ action: 'view_page', args: { op: 'close', pageId } });
+    expect(await close(1)).toHaveProperty('error');
+    expect(f.chrome.tabs.remove).not.toHaveBeenCalled();
+    await close(4);
+    expect(f.chrome.tabs.remove).toHaveBeenCalledWith(4);
+  });
+  it('never falls back to a different tab or accesses private or non-web pages', async () => {
+    const f = fixture();
+    Object.assign(f.tabs[1], { incognito: true });
+    for (const pageId of [undefined, 2, 3, 999]) {
+      expect(await f.agent.execute({ action: 'view_page', args: { op: 'frame', pageId } })).toHaveProperty('error');
+    }
+    for (const url of ['file:///test', 'https://user:secret@test.example/', 'javascript:void(0)']) {
+      expect(await f.agent.execute({ action: 'view_page', args: { op: 'open', url } })).toHaveProperty('error');
+    }
+    expect(f.chrome.tabs.captureVisibleTab).not.toHaveBeenCalled();
+    expect(f.chrome.tabs.create).not.toHaveBeenCalled();
+    expect(f.chrome.scripting.executeScript).not.toHaveBeenCalled();
+  });
+  it('never reactivates an inactive tab for a delayed interaction after focus was released', async () => {
+    const f = fixture();
+    const view = (op: string) => f.agent.execute({ client: 'phone', action: 'view_page', args: { op, pageId: 2, frame: 'stale', x: 0.5, y: 0.4, url: 'https://example.org/' } });
+    await view('frame');
+    await f.agent.finish('phone');
+    expect(f.tabs[0].active).toBe(true);
+    f.chrome.tabs.update.mockClear();
+    f.chrome.scripting.executeScript.mockClear();
+    for (const op of ['tap', 'scroll', 'fill', 'key', 'navigate', 'back', 'forward', 'reload', 'watch']) {
+      expect(await view(op)).toHaveProperty('error');
+    }
+    expect(f.chrome.tabs.update).not.toHaveBeenCalled();
+    expect(f.chrome.scripting.executeScript).not.toHaveBeenCalled();
+    expect(f.tabs[0].active).toBe(true);
+  });
+  it('walks the page history on the phone and reports when there is no page in that direction', async () => {
+    const f = fixture();
+    const go = (op: string) => f.agent.execute({ client: 'phone', action: 'view_page', args: { op, pageId: 1, frame: 'one' } });
+    const directions: unknown[] = [];
+    let moves = true;
+    f.chrome.scripting.executeScript.mockImplementation(async (request: { args?: unknown[] }) => {
+      const direction = request.args?.[0];
+      if (direction !== 'back' && direction !== 'forward') return [{ result: { text: '' } }] as never;
+      directions.push(direction);
+      if (moves) await f.chrome.tabs.update(1, { url: 'https://example.com/' + direction });
+      return [];
+    });
+    vi.useFakeTimers();
+    try {
+      expect(await go('back')).not.toHaveProperty('error');
+      expect(await go('forward')).not.toHaveProperty('error');
+      moves = false;
+      const pending = go('back');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await pending).toHaveProperty('error');
+      expect(directions).toEqual(['back', 'forward', 'back']);
+      expect(f.chrome.tabs.goBack).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('captures the chosen tab as JPEG and stops watching when the user switches tabs', async () => {
+    const f = fixture();
+    f.chrome.tabs.captureVisibleTab.mockResolvedValue('data:image/jpeg;base64,AAAA');
+    f.chrome.scripting.executeScript.mockResolvedValue([{ result: { text: { frame: 'one' } } }]);
+    const view = (op: string) => f.agent.execute({ client: 'phone', action: 'view_page', args: { op, pageId: 2 } });
+    const result = await view('frame');
+    expect(result.images).toEqual([{ mimeType: 'image/jpeg', data: 'AAAA' }]);
+    expect(JSON.parse(result.text)).toMatchObject({ id: 2, url: 'https://other.test/', frame: 'one' });
+    f.activate(1);
+    expect(await view('watch')).toHaveProperty('error');
+    expect(f.chrome.tabs.captureVisibleTab).toHaveBeenCalledOnce();
+    expect(f.tabs[0].active).toBe(true);
+    await f.agent.finish('phone');
+  });
+});
+
 describe('focus in the current window', () => {
   const extra = (id: number, windowId = 9, active = false) => ({ id, windowId, active, status: 'complete', url: 'https://extra.test/' + id, title: 'Extra' });
   const select = (f: ReturnType<typeof fixture>, client: string, pageId: number) => f.agent.execute({ action: 'select_page', client, args: { pageId } });

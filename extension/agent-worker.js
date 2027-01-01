@@ -5,7 +5,8 @@
   const PAGE_ACTIONS = new Set(['read', 'take_snapshot', 'click', 'drag', 'hover', 'fill', 'fill_form', 'press_key', 'type_text', 'scroll', ...PASSIVE_ACTIONS]);
   const inTab = run => (args, options) => tabs.workTab(options, tab => run(tab, args));
   const HANDLERS = {
-    list_pages: (_args, { client }) => tabs.listPages(client),
+    list_pages: (args, { client }) => tabs.listPages(client, args.format),
+    view_page: tabs.viewPage,
     navigate_page: tabs.navigate,
     new_page: tabs.newPage,
     select_page: (args, { client }) => tabs.selectPage(args, client),

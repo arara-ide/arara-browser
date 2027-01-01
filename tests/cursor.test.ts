@@ -238,6 +238,31 @@ describe('AI cursor realism', () => {
     Object.assign(element, { contains: () => true });
     return { scope, cursor, moves, events, run, box, others, quiet };
   }
+  it('never sends a password after the captured field changes type or focus', async () => {
+    const { scope, run } = agent();
+    const field = { type: 'password' };
+    const fill = vi.fn();
+    const document = scope.document as { activeElement: typeof field };
+    Object.assign(scope, { crypto, innerWidth: 700, innerHeight: 480, scrollX: 0, scrollY: 0 });
+    Object.assign(scope.AraraInput as object, { typable: () => true, fill });
+    document.activeElement = field;
+    const capture = async () => {
+      const result = await run('viewport', { op: 'frame' }) as { text: { frame: string; password: boolean } };
+      expect(result.text.password).toBe(true);
+      return result.text.frame;
+    };
+    const send = (frame: string) => run('viewport', { op: 'fill', frame, text: 'fixture' });
+    const original = await capture();
+    field.type = 'text';
+    expect(await send(original)).toHaveProperty('error');
+    field.type = 'password';
+    const second = await capture();
+    document.activeElement = { type: 'password' };
+    expect(await send(second)).toHaveProperty('error');
+    expect(fill).not.toHaveBeenCalled();
+    await send(await capture());
+    expect(fill).toHaveBeenCalledOnce();
+  });
   it('leaves parking to the cursor after hovering', async () => {
     const f = agent();
     const done = f.run('hover');
